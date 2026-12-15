@@ -19,13 +19,19 @@ That is normal. The app is free and open source, so it is not registered with Ap
 
 You only need to do this once. On older macOS versions you can also **right-click the app → Open → Open**.
 
-Still not working, or macOS says the app is “damaged”? Open the **Terminal** app, paste this line, press Enter, then open the app again:
+**Microphone:** the first time you click the microphone button, macOS asks for permission. Click **Allow**. If you clicked “Don't Allow” earlier, the app opens the right page in System Settings for you: turn on the switch next to **Sprachinseln**, then click the microphone again.
+
+<details>
+<summary>Only if “Open Anyway” doesn't appear (rare)</summary>
+
+Open the **Terminal** app, paste this line, press Enter, then open the app again:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Sprachinseln.app
 ```
 
-If Terminal says “No such file”, the app is not in Applications yet. Move it there first (step 2) and run the line again.
+If Terminal says “No such file”, move the app into Applications first and try again.
+</details>
 
 ### Windows
 

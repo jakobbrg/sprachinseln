@@ -84,6 +84,17 @@ fn platform() -> &'static str {
     std::env::consts::OS
 }
 
+/// Öffnet auf dem Mac direkt die Mikrofon-Freigabe in den Systemeinstellungen
+#[tauri::command]
+fn open_mic_settings() -> CmdResult<()> {
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+        .spawn()
+        .map_err(err)?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------- Audio
 
 #[tauri::command]
@@ -392,6 +403,7 @@ pub fn run() {
             save_data,
             data_location,
             platform,
+            open_mic_settings,
             save_audio,
             read_audio,
             delete_audio,
