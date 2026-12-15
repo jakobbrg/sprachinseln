@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppData, Sentence, Sheet } from "./types";
-import { loadData, osName, saveData } from "./platform";
+import { isTauri, loadData, osName, saveData } from "./platform";
+import { ensureSttModel } from "./stt";
 import { mapSentence, mapSheet, ratingBasis, allSentences, type Updater } from "./store";
 import { generateAudio, setOs, effectiveEngine } from "./audio";
 import { complete, extractJson } from "./llm";
@@ -34,6 +35,10 @@ export default function App() {
   useEffect(() => {
     osName().then(setOs);
     loadData().then(setData);
+    // Lokales Sprachmodell (Parakeet TDT 0.6B v3) beim ersten Start im Hintergrund einmalig laden
+    if (isTauri) {
+      ensureSttModel(false).catch((e) => console.info("Sprachmodell-Download übersprungen:", e));
+    }
   }, []);
 
   // Gesammelt speichern (entprellt)

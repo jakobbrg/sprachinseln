@@ -1,17 +1,22 @@
 /**
  * Sprechen mit der KI:
  *  - Aufnahme über das Mikrofon (MediaRecorder)
- *  - Umwandlung in Text über OpenAI (gpt-4o-transcribe, Ersatz: whisper-1)
- *  - Vorlesen von KI-Nachrichten über die OpenAI-Stimme
+ *  - Ersatz-Transkription über OpenAI (für Browser oder nicht-europäische Sprachen)
+ *  - Vorlesen von KI-Nachrichten mit Echtzeit-Audiopegel für die Sprechmodus-Visualisierung
  */
 import type { Settings } from "./types";
 import { authHeader, openaiError } from "./llm";
 import { openaiSpeech } from "./audio";
+import { langByCode } from "./languages";
 import { t } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri, osName } from "./platform";
+import { readVoiceBars } from "./stt";
 
-export const canTalk = (s: Settings) => !!s.openaiKey.trim() && typeof MediaRecorder !== "undefined";
+export const canTalk = (s: Settings) =>
+  (isTauri || !!s.openaiKey.trim()) && typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
+
+export type AudioLevelCb = (level: number, bars: number[]) => void;
 
 // ------------------------------------------------------------ Aufnahme
 
@@ -22,11 +27,12 @@ export interface Recording {
 
 const MIME_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
 
-export async function startRecording(): Promise<Recording> {
+export async function openMicStream(): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error(t().micUnsupported);
-  let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    return await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+    });
   } catch {
     // In der Mac-App gleich die richtige Stelle in den Systemeinstellungen öffnen
     if (isTauri && (await osName()) === "macos") {
@@ -35,6 +41,10 @@ export async function startRecording(): Promise<Recording> {
     }
     throw new Error(t().micDenied);
   }
+}
+
+export async function startRecording(): Promise<Recording> {
+  const stream = await openMicStream();
   const mimeType = MIME_TYPES.find((m) => MediaRecorder.isTypeSupported?.(m));
   const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
   const chunks: Blob[] = [];
@@ -58,7 +68,7 @@ export async function startRecording(): Promise<Recording> {
   };
 }
 
-// ------------------------------------------------------------ Sprache → Text
+// ------------------------------------------------------------ Sprache → Text (OpenAI-Ersatzweg)
 
 const extFor = (type: string) => (type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : type.includes("wav") ? "wav" : "webm");
 
@@ -96,20 +106,18 @@ async function readStream(res: Response, onText: (text: string) => void): Promis
 }
 
 /**
- * Wandelt eine fertige Aufnahme in Text um. Bevorzugt `gpt-transcribe` (aktuelles Modell, Text kommt gestreamt);
- * ältere Modelle nur als Ersatz, falls das Konto das neue nicht hat.
- * `lang` (z. B. "de") verbessert die Erkennung, `onText` zeigt Zwischenstände an.
+ * Wandelt eine fertige Aufnahme über OpenAI in Text um (Ersatzweg für Browser oder nicht-europäische Sprachen).
  */
 export async function transcribe(s: Settings, audio: Blob, lang?: string, onText?: (text: string) => void): Promise<string> {
+  if (!s.openaiKey.trim()) throw new Error(t().micNeedsKey);
   if (audio.size < 1500) return ""; // zu kurz, nichts gesagt
-  const models = [...new Set(["gpt-transcribe", s.openaiSttModel, "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"].filter(Boolean))];
+  const models = [...new Set(["gpt-4o-transcribe", s.openaiSttModel, "gpt-transcribe", "gpt-4o-mini-transcribe", "whisper-1"].filter(Boolean))];
   let lastErr: Error | null = null;
   for (const model of models) {
     const stream = !!onText && model !== "whisper-1";
     const form = new FormData();
     form.append("file", audio, `speech.${extFor(audio.type)}`);
     form.append("model", model);
-    // gpt-transcribe erkennt die Sprache selbst; die älteren Modelle bekommen einen Hinweis
     if (lang && model !== "gpt-transcribe") form.append("language", lang);
     if (stream) form.append("stream", "true");
     const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
@@ -119,42 +127,168 @@ export async function transcribe(s: Settings, audio: Blob, lang?: string, onText
     });
     if (res.ok) return stream ? readStream(res, onText!) : String((await res.json()).text ?? "").trim();
     lastErr = await openaiError(res.clone());
-    // Modell nicht verfügbar oder Parameter unbekannt → das nächste probieren
     if (res.status === 404 || (res.status === 400 && /model|language|stream/i.test(lastErr.message))) continue;
     throw lastErr;
   }
   throw lastErr ?? new Error(t().micFailed);
 }
 
-// ------------------------------------------------------------ Text → Sprache (Vorlesen)
+// ------------------------------------------------------------ Text → Sprache (Vorlesen mit Pegel)
 
-const voicePlayer = new Audio();
+const ZERO_BARS = [0, 0, 0, 0, 0];
 let speakToken = 0;
+let activeCleanup: (() => void) | null = null;
 
 export function stopSpeaking() {
   speakToken++;
-  voicePlayer.pause();
+  activeCleanup?.();
+  activeCleanup = null;
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    speechSynthesis.cancel();
+  }
+}
+
+/** Spielt einen MP3-Puffer über Web Audio ab und meldet live Frequenzbänder für den Kreis. */
+async function playBufferWithMeter(buf: ArrayBuffer, my: number, onAudio?: AudioLevelCb): Promise<void> {
+  const ctx = new AudioContext();
+  let decoded: AudioBuffer;
+  try {
+    decoded = await ctx.decodeAudioData(buf.slice(0));
+  } catch {
+    ctx.close().catch(() => {});
+    // Fallback über <audio>, falls decodeAudioData fehlschlägt
+    const url = URL.createObjectURL(new Blob([buf], { type: "audio/mpeg" }));
+    const audio = new Audio(url);
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        audio.pause();
+        URL.revokeObjectURL(url);
+        onAudio?.(0, ZERO_BARS);
+        resolve();
+      };
+      activeCleanup = finish;
+      audio.onended = finish;
+      audio.onerror = finish;
+      if (my !== speakToken) return finish();
+      audio.play().catch(finish);
+    });
+    return;
+  }
+  if (my !== speakToken) {
+    ctx.close().catch(() => {});
+    return;
+  }
+
+  const source = ctx.createBufferSource();
+  source.buffer = decoded;
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 128;
+  analyser.smoothingTimeConstant = 0.76;
+  source.connect(analyser);
+  analyser.connect(ctx.destination);
+
+  const freq = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+  let raf = 0;
+  let ended = false;
+
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      if (ended) return;
+      ended = true;
+      cancelAnimationFrame(raf);
+      try {
+        source.stop();
+      } catch {
+        /* bereits beendet */
+      }
+      source.disconnect();
+      analyser.disconnect();
+      ctx.close().catch(() => {});
+      onAudio?.(0, ZERO_BARS);
+      if (activeCleanup === finish) activeCleanup = null;
+      resolve();
+    };
+    activeCleanup = finish;
+    source.onended = finish;
+    if (my !== speakToken) return finish();
+    source.start();
+
+    if (onAudio) {
+      const tick = () => {
+        if (ended || my !== speakToken) return;
+        const { level, bars } = readVoiceBars(analyser, freq, 1.15);
+        onAudio(level, bars);
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+    }
+  });
+}
+
+/** Fallback-Vorlesen über die eingebaute Sprachausgabe, falls kein OpenAI-Schlüssel hinterlegt ist. */
+function speakWithSynthesis(text: string, langCode: string, my: number, onAudio?: AudioLevelCb): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return resolve();
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    const locale = langByCode(langCode)?.locale ?? langCode;
+    u.lang = locale;
+    const voices = speechSynthesis.getVoices();
+    const norm = (x: string) => x.toLowerCase().replace("_", "-");
+    const voice =
+      voices.find((v) => norm(v.lang) === norm(locale)) ??
+      voices.find((v) => norm(v.lang).startsWith(`${langCode}-`) || norm(v.lang) === langCode);
+    if (voice) u.voice = voice;
+
+    let raf = 0;
+    let doneFlag = false;
+    const startMs = performance.now();
+    const finish = () => {
+      if (doneFlag) return;
+      doneFlag = true;
+      cancelAnimationFrame(raf);
+      onAudio?.(0, ZERO_BARS);
+      if (activeCleanup === finish) activeCleanup = null;
+      resolve();
+    };
+    activeCleanup = () => {
+      speechSynthesis.cancel();
+      finish();
+    };
+    u.onend = finish;
+    u.onerror = finish;
+    if (my !== speakToken) return finish();
+    speechSynthesis.speak(u);
+
+    if (onAudio) {
+      const tick = () => {
+        if (doneFlag || my !== speakToken) return;
+        const s = (performance.now() - startMs) / 1000;
+        const bars = [0, 1, 2, 3, 4].map((i) => 0.16 + 0.24 * Math.abs(Math.sin(s * 3.8 + i * 0.9)));
+        onAudio(0.32, bars);
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+    }
+  });
 }
 
 /** Liest eine KI-Nachricht in der angegebenen Sprache vor; löst auf, wenn fertig gesprochen. */
-export async function speakText(s: Settings, text: string, langCode: string, langName: string): Promise<void> {
+export async function speakText(
+  s: Settings,
+  text: string,
+  langCode: string,
+  langName: string,
+  onAudio?: AudioLevelCb,
+): Promise<void> {
   const my = ++speakToken;
-  voicePlayer.pause();
+  activeCleanup?.();
+  activeCleanup = null;
+
+  if (!s.openaiKey.trim()) {
+    return speakWithSynthesis(text, langCode, my, onAudio);
+  }
   const buf = await openaiSpeech(s, langCode, langName, text, undefined, "conversation");
   if (my !== speakToken) return;
-  const url = URL.createObjectURL(new Blob([buf], { type: "audio/mpeg" }));
-  voicePlayer.src = url;
-  await new Promise<void>((resolve) => {
-    const done = () => {
-      voicePlayer.removeEventListener("ended", done);
-      voicePlayer.removeEventListener("pause", done);
-      voicePlayer.removeEventListener("error", done);
-      URL.revokeObjectURL(url);
-      resolve();
-    };
-    voicePlayer.addEventListener("ended", done);
-    voicePlayer.addEventListener("pause", done);
-    voicePlayer.addEventListener("error", done);
-    voicePlayer.play().catch(done);
-  });
+  return playBufferWithMeter(buf, my, onAudio);
 }

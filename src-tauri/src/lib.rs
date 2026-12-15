@@ -7,6 +7,8 @@
 //!   ein bestehendes Claude- bzw. ChatGPT-Abo genutzt werden kann
 //! * Unter macOS Audiodateien mit den Systemstimmen (`say`) erzeugen
 
+mod stt;
+
 use base64::Engine;
 use serde::Serialize;
 use std::fs;
@@ -410,7 +412,10 @@ pub fn run() {
             list_voices,
             tts_say,
             run_cli,
-            check_cli
+            check_cli,
+            stt::stt_status,
+            stt::stt_ensure_model,
+            stt::stt_transcribe
         ])
         .run(tauri::generate_context!())
         .expect("Sprachinseln konnte nicht gestartet werden");

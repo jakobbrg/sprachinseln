@@ -15,7 +15,10 @@ import { LANGUAGES, LEVELS, langByCode, langLabel, levelLabel } from "../languag
 import { t, getUiLang } from "../i18n";
 import { computeProgress, stageFromLevel, stagesForBatches } from "../progress";
 import { canTalk, speakText, stopSpeaking } from "../speech";
+import { startLive, type LiveSession } from "../live";
+import { ensureSttModel, getSttStatus, onSttStatus, supportsParakeet, type SttStatus } from "../stt";
 import MicButton from "./MicButton";
+import VoiceStage, { type VoiceOrbState } from "./VoiceStage";
 
 export type InterviewMode = { kind: "language" } | { kind: "section"; sheetId: string };
 
@@ -24,6 +27,7 @@ const KICKOFF: ChatMsg = {
   content: "(Start: Sag kurz Hallo und stell sofort deine erste Frage. Keine Erklärung der App.)",
 };
 const BATCH = 50;
+const ZERO_BARS = [0, 0, 0, 0, 0];
 
 export default function Interview({
   data,
@@ -45,8 +49,12 @@ export default function Interview({
   const [level, setLevel] = useState(existing?.level ?? LEVELS[0]);
   const [count, setCount] = useState(200);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const messagesRef = useRef<ChatMsg[]>([]);
+  messagesRef.current = messages;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  busyRef.current = busy;
   const [finished, setFinished] = useState(false);
   const finishedRef = useRef(false);
   const [error, setError] = useState("");
@@ -68,79 +76,228 @@ export default function Interview({
       existingTopics: existing?.sections.map((x) => x.title),
     });
 
-  useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
-    if (!busy) inputRef.current?.focus();
-  }, [messages, busy]);
-
-  // ---- Sprechen
+  // ---- Sprechen & lokales Sprachmodell (Parakeet TDT 0.6B v3)
   const talk = canTalk(s);
   const [voice, setVoice] = useState(s.voiceInterview && talk);
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
   const [mic, setMic] = useState<{ msg: string; bad?: boolean }>({ msg: "" });
-  useEffect(() => () => stopSpeaking(), []);
-  const readAloud = (text: string) =>
-    speakText(s, text, s.nativeCode, s.nativeLanguage).catch((e) => setMic({ msg: String(e).replace(/^Error: /, ""), bad: true }));
-  // Live-Mitschrift: Text, der vor dem Sprechen schon im Feld stand, bleibt erhalten
+  const [stt, setStt] = useState<SttStatus>({ state: "missing", progress: 0, downloadedBytes: 0, totalBytes: 0 });
+  const sttRef = useRef(stt);
+  sttRef.current = stt;
+
+  // Textmodus-Mikrofon
   const baseRef = useRef("");
   const inputValRef = useRef("");
   inputValRef.current = input;
   const [micState, setMicState] = useState<"idle" | "recording" | "finishing">("idle");
   const join = (a: string, b: string) => (a.trim() && b ? `${a.trim()} ${b}` : a.trim() || b);
-  // Gesprächsmodus: wer per Sprache antwortet, kann freihändig weitersprechen
-  const spokenRef = useRef(false);
-  const [listen, setListen] = useState(0);
-  const toggleVoice = (on: boolean) => {
-    setVoice(on);
-    if (!on) stopSpeaking();
-    update((d) => ({ ...d, settings: { ...d.settings, voiceInterview: on } }));
+
+  // Sprechmodus-Zustand (weißer Kreis + Audio-Visualisierung)
+  const [voiceActivity, setVoiceActivity] = useState<"idle" | "listening" | "transcribing" | "speaking">("idle");
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [audioBars, setAudioBars] = useState<number[]>(ZERO_BARS);
+  const liveRef = useRef<LiveSession | null>(null);
+  const turnTokenRef = useRef(0);
+  const mountedRef = useRef(true);
+  const needsParakeet = supportsParakeet(s.nativeCode);
+
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+    if (!busy && !voice) inputRef.current?.focus();
+  }, [messages, busy, voice]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    let unlisten: (() => void) | null = null;
+    if (needsParakeet) {
+      getSttStatus().then((st) => mountedRef.current && setStt(st)).catch(() => {});
+      onSttStatus((st) => mountedRef.current && setStt(st)).then((fn) => {
+        if (mountedRef.current) unlisten = fn;
+        else fn();
+      });
+    }
+    return () => {
+      mountedRef.current = false;
+      turnTokenRef.current++;
+      unlisten?.();
+      liveRef.current?.cancel();
+      liveRef.current = null;
+      stopSpeaking();
+    };
+  }, [needsParakeet]);
+
+  const stopVoiceSession = () => {
+    turnTokenRef.current++;
+    liveRef.current?.cancel();
+    liveRef.current = null;
+    stopSpeaking();
+    setVoiceActivity("idle");
+    setAudioLevel(0);
+    setAudioBars(ZERO_BARS);
+  };
+
+  const prepareModel = async (): Promise<boolean> => {
+    if (!needsParakeet || sttRef.current.state === "unsupported") return true;
+    try {
+      const st = await ensureSttModel(true);
+      if (mountedRef.current) setStt(st);
+      if (st.state === "unsupported") return !!s.openaiKey.trim();
+      return true;
+    } catch (e) {
+      if (s.openaiKey.trim()) return true;
+      setMic({ msg: String(e).replace(/^Error: /, ""), bad: true });
+      return false;
+    }
+  };
+
+  const readAloud = async (text: string, onAudio?: (lvl: number, bars: number[]) => void) => {
+    try {
+      await speakText(s, text, s.nativeCode, s.nativeLanguage, onAudio);
+    } catch (e) {
+      setMic({ msg: String(e).replace(/^Error: /, ""), bad: true });
+    }
+  };
+
+  const finishListening = async () => {
+    const sess = liveRef.current;
+    liveRef.current = null;
+    if (!sess) return;
+    const my = turnTokenRef.current;
+    setVoiceActivity("transcribing");
+    setAudioLevel(0);
+    setAudioBars(ZERO_BARS);
+    try {
+      const text = (await sess.stop()).trim();
+      if (!mountedRef.current || my !== turnTokenRef.current) return;
+      if (!text) {
+        setVoiceActivity("idle");
+        setMic({ msg: t().micEmpty, bad: true });
+        return;
+      }
+      setMic({ msg: "" });
+      setVoiceActivity("idle");
+      send(text);
+    } catch (e) {
+      if (!mountedRef.current || my !== turnTokenRef.current) return;
+      setVoiceActivity("idle");
+      setMic({ msg: String(e).replace(/^Error: /, ""), bad: true });
+    }
+  };
+
+  const startListening = async () => {
+    if (!voiceRef.current || busyRef.current) return;
+    stopSpeaking();
+    liveRef.current?.cancel();
+    liveRef.current = null;
+    const my = ++turnTokenRef.current;
+    setMic({ msg: "" });
+    setError("");
+
+    const ok = await prepareModel();
+    if (!ok || !mountedRef.current || my !== turnTokenRef.current || !voiceRef.current) return;
+
+    setVoiceActivity("listening");
+    try {
+      const sess = await startLive({
+        settings: s,
+        lang: s.nativeCode,
+        onLevel: (lvl) => {
+          if (mountedRef.current && my === turnTokenRef.current) setAudioLevel(lvl);
+        },
+        onSpectrum: (bars) => {
+          if (mountedRef.current && my === turnTokenRef.current) setAudioBars(bars);
+        },
+        onPause: () => {
+          if (mountedRef.current && my === turnTokenRef.current) finishListening();
+        },
+      });
+      if (!mountedRef.current || my !== turnTokenRef.current || !voiceRef.current) {
+        sess.cancel();
+        return;
+      }
+      liveRef.current = sess;
+    } catch (e) {
+      if (!mountedRef.current || my !== turnTokenRef.current) return;
+      setVoiceActivity("idle");
+      setMic({ msg: String(e).replace(/^Error: /, ""), bad: true });
+    }
   };
 
   const ask = async (history: ChatMsg[]) => {
+    const my = ++turnTokenRef.current;
     setBusy(true);
     setError("");
+    setMic({ msg: "" });
     try {
       let reply = await complete(s, system(), [KICKOFF, ...history]);
+      if (!mountedRef.current || my !== turnTokenRef.current) return;
       if (reply.includes(DONE_MARK)) {
         reply = reply.replace(DONE_MARK, "").trim();
         setFinished(true);
         finishedRef.current = true;
       }
       setMessages([...history, { role: "assistant", content: reply }]);
-      const done = finishedRef.current;
-      if (voiceRef.current)
-        readAloud(reply).then(() => {
-          // Nach dem Vorlesen gleich wieder zuhören – wie in einem echten Gespräch
-          if (voiceRef.current && spokenRef.current && !done) setListen((n) => n + 1);
-        });
-    } catch (e) {
-      setError(String(e).replace(/^Error: /, ""));
-    } finally {
       setBusy(false);
+      const done = finishedRef.current;
+      if (voiceRef.current) {
+        setVoiceActivity("speaking");
+        await readAloud(reply, (lvl, bars) => {
+          if (mountedRef.current && my === turnTokenRef.current) {
+            setAudioLevel(lvl);
+            setAudioBars(bars);
+          }
+        });
+        if (!mountedRef.current || my !== turnTokenRef.current) return;
+        setVoiceActivity("idle");
+        setAudioLevel(0);
+        setAudioBars(ZERO_BARS);
+        // Nach dem Vorlesen automatisch zuhören – freihändig ab der ersten Frage
+        if (voiceRef.current && !done) {
+          startListening();
+        }
+      }
+    } catch (e) {
+      if (!mountedRef.current || my !== turnTokenRef.current) return;
+      setError(String(e).replace(/^Error: /, ""));
+      setBusy(false);
+      setVoiceActivity("idle");
     }
   };
 
   const start = () => {
     setPhase("chat");
+    if (voiceRef.current && needsParakeet) {
+      ensureSttModel(true).catch(() => {});
+    }
     ask([]);
   };
 
   const send = (spoken?: string) => {
-    spokenRef.current = spoken !== undefined;
     const text = (spoken ?? input).trim();
-    if (!text || busy) return;
+    if (!text || busyRef.current) return;
     stopSpeaking();
-    const next = [...messages, { role: "user" as const, content: text }];
+    const next = [...messagesRef.current, { role: "user" as const, content: text }];
     setMessages(next);
     setInput("");
     ask(next);
   };
 
+  const toggleVoice = (on: boolean) => {
+    stopVoiceSession();
+    setVoice(on);
+    voiceRef.current = on;
+    setMic({ msg: "" });
+    update((d) => ({ ...d, settings: { ...d.settings, voiceInterview: on } }));
+    if (on && phase === "chat" && !busyRef.current && !finishedRef.current) {
+      startListening();
+    }
+  };
+
   const answers = messages.filter((m) => m.role === "user").length;
 
   const generate = async () => {
-    stopSpeaking();
+    stopVoiceSession();
     setPhase("generating");
     setError("");
     const parts = Math.ceil(count / BATCH);
@@ -248,16 +405,65 @@ export default function Interview({
     }
   };
 
+  // Zustand des weißen Kreises im Sprechmodus ableiten
+  const orbState: VoiceOrbState =
+    voiceActivity === "speaking" || voiceActivity === "listening" || voiceActivity === "transcribing"
+      ? voiceActivity
+      : busy
+        ? "thinking"
+        : needsParakeet && stt.state === "downloading"
+          ? "downloading"
+          : needsParakeet && stt.state === "loading"
+            ? "loading"
+            : "idle";
+
+  const voiceError = error || (mic.bad ? mic.msg : "");
+
+  const handleOrbClick = () => {
+    if (orbState === "listening") {
+      finishListening();
+    } else if (orbState === "speaking" || orbState === "idle") {
+      startListening();
+    }
+  };
+
+  const handleVoiceRetry = () => {
+    if (error) {
+      if (messages.length && messages.at(-1)!.role === "assistant") generate();
+      else ask(messages);
+    } else {
+      startListening();
+    }
+  };
+
   return (
     <div className="modal-backdrop">
-      <div className={`modal interview ${phase}`}>
+      <div className={`modal interview ${phase} ${phase === "chat" && voice ? "voice-only" : ""}`}>
         <header className="modal-head">
           <h2>{existing ? t().newSentencesFor(langLabel(existing.langCode, existing.language)) : t().newIsland}</h2>
-          {phase !== "generating" && (
-            <button className="icon-btn" onClick={onClose} aria-label={t().close}>
-              ✕
-            </button>
-          )}
+          <div className="modal-head-actions">
+            {phase === "chat" && talk && (
+              <button
+                type="button"
+                className="btn ghost small"
+                onClick={() => toggleVoice(!voice)}
+              >
+                {voice ? t().textSwitch : t().voiceSwitch}
+              </button>
+            )}
+            {phase !== "generating" && (
+              <button
+                className="icon-btn"
+                onClick={() => {
+                  stopVoiceSession();
+                  onClose();
+                }}
+                aria-label={t().close}
+              >
+                ✕
+              </button>
+            )}
+          </div>
         </header>
 
         {phase === "setup" && (
@@ -288,9 +494,7 @@ export default function Interview({
                 </div>
               </>
             )}
-            {existing && (
-              <p className="lead">{t().sectionIntro}</p>
-            )}
+            {existing && <p className="lead">{t().sectionIntro}</p>}
             <h3>{t().howMany}</h3>
             <div className="chips">
               {[50, 100, 200].map((n) => (
@@ -307,7 +511,28 @@ export default function Interview({
           </div>
         )}
 
-        {phase === "chat" && (
+        {phase === "chat" && voice && (
+          <>
+            <VoiceStage
+              state={orbState}
+              level={audioLevel}
+              bars={audioBars}
+              downloadProgress={stt.progress}
+              finished={finished}
+              error={voiceError}
+              onOrbClick={handleOrbClick}
+              onRetry={handleVoiceRetry}
+            />
+            <div className="chat-finish voice-foot">
+              <span className="hint">{finished ? t().knowsEnough : t().answersSoFar(answers)}</span>
+              <button className={`btn ${finished ? "pulse" : "ghost"}`} disabled={busy || answers < 3} onClick={generate}>
+                {t().createN(count)}
+              </button>
+            </div>
+          </>
+        )}
+
+        {phase === "chat" && !voice && (
           <>
             <div className="chat-list" ref={listRef}>
               {messages.map((m, i) => (
@@ -324,7 +549,10 @@ export default function Interview({
               {error && (
                 <div className="error-box">
                   {error}
-                  <button className="btn ghost small" onClick={() => (messages.length && messages.at(-1)!.role === "assistant" ? generate() : ask(messages))}>
+                  <button
+                    className="btn ghost small"
+                    onClick={() => (messages.length && messages.at(-1)!.role === "assistant" ? generate() : ask(messages))}
+                  >
                     {t().retry}
                   </button>
                 </div>
@@ -351,19 +579,13 @@ export default function Interview({
                   settings={s}
                   lang={s.nativeCode}
                   disabled={busy}
-                  autoSend={voice}
-                  listenSignal={listen}
                   onState={(st) => {
                     if (st === "recording") baseRef.current = inputValRef.current;
                     setMicState(st);
                   }}
                   onStatus={(msg, bad) => setMic({ msg, bad })}
                   onLive={(text) => setInput(join(baseRef.current, text))}
-                  onText={(text) => {
-                    const full = join(baseRef.current, text);
-                    if (voiceRef.current) send(full);
-                    else setInput(full);
-                  }}
+                  onText={(text) => setInput(join(baseRef.current, text))}
                 />
               )}
               <button className="btn" onClick={() => send()} disabled={busy || !input.trim()}>
@@ -372,15 +594,7 @@ export default function Interview({
             </div>
             <div className={`mic-hint ${mic.bad ? "bad" : ""}`}>{talk ? mic.msg : t().micNeedsKey}</div>
             <div className="chat-finish">
-              <div>
-                <span className="hint">{finished ? t().knowsEnough : t().answersSoFar(answers)}</span>
-                {talk && (
-                  <label className="voice-toggle">
-                    <input type="checkbox" checked={voice} onChange={(e) => toggleVoice(e.target.checked)} />
-                    {t().voiceMode}
-                  </label>
-                )}
-              </div>
+              <span className="hint">{finished ? t().knowsEnough : t().answersSoFar(answers)}</span>
               <button className={`btn ${finished ? "pulse" : "ghost"}`} disabled={busy || answers < 3} onClick={generate}>
                 {t().createN(count)}
               </button>
