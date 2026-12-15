@@ -1,7 +1,7 @@
 import { detectUiLang, type UiLang } from "./i18n";
 
-export type ProviderId = "claude-cli" | "codex-cli" | "anthropic-api" | "openai-api";
-export type TtsEngine = "system" | "openai" | "browser";
+export type ProviderId = "openai-api" | "gemini-api" | "anthropic-api" | "claude-cli" | "codex-cli" | "agy-cli";
+export type TtsEngine = "gemini" | "openai" | "system" | "browser";
 
 /** 0 = noch nicht bewertet, 1 = rot, 2 = gelb, 3 = grün */
 export type Rating = 0 | 1 | 2 | 3;
@@ -15,14 +15,20 @@ export interface Settings {
   nativeCode: string;
   claudeBin: string;
   codexBin: string;
+  agyBin: string;
   cliModel: string;
   anthropicKey: string;
   anthropicModel: string;
+  geminiKey: string;
+  geminiModel: string;
   openaiKey: string;
   openaiModel: string;
   tts: TtsEngine;
+  geminiVoice: string;
+  /** Gemini-TTS-Modell (130+ Sprachen, Dialekte & Akzent-Steuerung) */
+  geminiTtsModel: string;
   openaiVoice: string;
-  /** OpenAI-Sprachmodell (gpt-…-tts versteht Akzent-Anweisungen) */
+  /** OpenAI-Sprachmodell (gpt-…-tts oder gpt-audio-… verstehen Akzent-Anweisungen) */
   openaiTtsModel: string;
   /** OpenAI-Spracherkennung fürs Sprechen mit der KI */
   openaiSttModel: string;
@@ -74,6 +80,8 @@ export interface Sheet {
   voice?: string;
   /** Eigene OpenAI-Stimme für diese Insel */
   openaiVoice?: string;
+  /** Eigene Gemini-Stimme für diese Insel */
+  geminiVoice?: string;
   score?: Score;
   tutor: ChatMsg[];
   /** Einstiegsstufe aus der Selbsteinschätzung */
@@ -100,12 +108,17 @@ export const defaultSettings: Settings = {
   nativeCode: detectUiLang() === "de" ? "de" : "en",
   claudeBin: "",
   codexBin: "",
+  agyBin: "",
   cliModel: "",
   anthropicKey: "",
   anthropicModel: "claude-opus-5-5",
+  geminiKey: "",
+  geminiModel: "gemini-4-hydrogen",
   openaiKey: "",
   openaiModel: "",
   tts: "openai",
+  geminiVoice: "Kore",
+  geminiTtsModel: "gemini-3.8-flash-tts",
   openaiVoice: "coral",
   openaiTtsModel: "gpt-4o-mini-tts",
   openaiSttModel: "gpt-transcribe",

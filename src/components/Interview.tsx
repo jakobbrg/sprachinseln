@@ -17,8 +17,8 @@ import { computeProgress, stageFromLevel, stagesForBatches } from "../progress";
 import { canTalk, speakText, stopSpeaking, unlockSpeechAudio } from "../speech";
 import { startLive, type LiveSession } from "../live";
 import { ensureSttModel, getSttStatus, onSttStatus, supportsParakeet, type SttStatus } from "../stt";
-import MicButton from "./MicButton";
 import VoiceStage, { type VoiceOrbState } from "./VoiceStage";
+import { ConversationDock, GearIcon, MenuLinesIcon, MicIcon, SendPlaneIcon } from "./ConversationDock";
 
 export type InterviewMode = { kind: "language" } | { kind: "section"; sheetId: string };
 
@@ -35,12 +35,14 @@ export default function Interview({
   update,
   onClose,
   onDone,
+  onOpenSettings,
 }: {
   data: AppData;
   mode: InterviewMode;
   update: Updater;
   onClose: () => void;
   onDone: (sheetId: string) => void;
+  onOpenSettings?: () => void;
 }) {
   const s = data.settings;
   const existing = mode.kind === "section" ? data.sheets.find((x) => x.id === mode.sheetId) : undefined;
@@ -81,22 +83,19 @@ export default function Interview({
   const [voice, setVoice] = useState(s.voiceInterview && talk);
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
+  const [audioMuted, setAudioMuted] = useState(false);
+  const audioMutedRef = useRef(false);
+  audioMutedRef.current = audioMuted;
   const [mic, setMic] = useState<{ msg: string; bad?: boolean }>({ msg: "" });
   const [stt, setStt] = useState<SttStatus>({ state: "missing", progress: 0, downloadedBytes: 0, totalBytes: 0 });
   const sttRef = useRef(stt);
   sttRef.current = stt;
 
-  // Textmodus-Mikrofon
-  const baseRef = useRef("");
-  const inputValRef = useRef("");
-  inputValRef.current = input;
-  const [micState, setMicState] = useState<"idle" | "recording" | "finishing">("idle");
-  const join = (a: string, b: string) => (a.trim() && b ? `${a.trim()} ${b}` : a.trim() || b);
-
-  // Sprechmodus-Zustand (weißer Kreis + Audio-Visualisierung)
+  // Sprechmodus-Zustand (Live-Welle + Mitschrift)
   const [voiceActivity, setVoiceActivity] = useState<"idle" | "listening" | "transcribing" | "speaking">("idle");
   const [audioLevel, setAudioLevel] = useState(0);
   const [audioBars, setAudioBars] = useState<number[]>(ZERO_BARS);
+  const [liveText, setLiveText] = useState("");
   const liveRef = useRef<LiveSession | null>(null);
   const turnTokenRef = useRef(0);
   const mountedRef = useRef(true);
@@ -104,8 +103,8 @@ export default function Interview({
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
-    if (!busy && !voice) inputRef.current?.focus();
-  }, [messages, busy, voice]);
+    if (!busy && !voice && phase === "chat") inputRef.current?.focus();
+  }, [messages, busy, voice, phase]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -135,6 +134,7 @@ export default function Interview({
     setVoiceActivity("idle");
     setAudioLevel(0);
     setAudioBars(ZERO_BARS);
+    setLiveText("");
   };
 
   const prepareModel = async (): Promise<boolean> => {
@@ -142,10 +142,10 @@ export default function Interview({
     try {
       const st = await ensureSttModel(true);
       if (mountedRef.current) setStt(st);
-      if (st.state === "unsupported") return !!s.openaiKey.trim();
+      if (st.state === "unsupported") return !!(s.openaiKey.trim() || s.geminiKey.trim());
       return true;
     } catch (e) {
-      if (s.openaiKey.trim()) return true;
+      if (s.openaiKey.trim() || s.geminiKey.trim()) return true;
       setMic({ msg: String(e).replace(/^Error: /, ""), bad: true });
       return false;
     }
@@ -172,15 +172,18 @@ export default function Interview({
       if (!mountedRef.current || my !== turnTokenRef.current) return;
       if (!text) {
         setVoiceActivity("idle");
+        setLiveText("");
         setMic({ msg: t().micEmpty, bad: true });
         return;
       }
+      setLiveText(text);
       setMic({ msg: "" });
       setVoiceActivity("idle");
       send(text);
     } catch (e) {
       if (!mountedRef.current || my !== turnTokenRef.current) return;
       setVoiceActivity("idle");
+      setLiveText("");
       setMic({ msg: String(e).replace(/^Error: /, ""), bad: true });
     }
   };
@@ -193,6 +196,7 @@ export default function Interview({
     const my = ++turnTokenRef.current;
     setMic({ msg: "" });
     setError("");
+    setLiveText("");
 
     const ok = await prepareModel();
     if (!ok || !mountedRef.current || my !== turnTokenRef.current || !voiceRef.current) return;
@@ -202,6 +206,9 @@ export default function Interview({
       const sess = await startLive({
         settings: s,
         lang: s.nativeCode,
+        onText: (txt) => {
+          if (mountedRef.current && my === turnTokenRef.current) setLiveText(txt);
+        },
         onLevel: (lvl) => {
           if (mountedRef.current && my === turnTokenRef.current) setAudioLevel(lvl);
         },
@@ -239,19 +246,22 @@ export default function Interview({
       }
       setMessages([...history, { role: "assistant", content: reply }]);
       setBusy(false);
+      setLiveText("");
       const done = finishedRef.current;
       if (voiceRef.current) {
-        setVoiceActivity("speaking");
-        await readAloud(reply, (lvl, bars) => {
-          if (mountedRef.current && my === turnTokenRef.current) {
-            setAudioLevel(lvl);
-            setAudioBars(bars);
-          }
-        });
-        if (!mountedRef.current || my !== turnTokenRef.current) return;
-        setVoiceActivity("idle");
-        setAudioLevel(0);
-        setAudioBars(ZERO_BARS);
+        if (!audioMutedRef.current) {
+          setVoiceActivity("speaking");
+          await readAloud(reply, (lvl, bars) => {
+            if (mountedRef.current && my === turnTokenRef.current) {
+              setAudioLevel(lvl);
+              setAudioBars(bars);
+            }
+          });
+          if (!mountedRef.current || my !== turnTokenRef.current) return;
+          setVoiceActivity("idle");
+          setAudioLevel(0);
+          setAudioBars(ZERO_BARS);
+        }
         // Nach dem Vorlesen automatisch zuhören – freihändig ab der ersten Frage
         if (voiceRef.current && !done) {
           startListening();
@@ -297,6 +307,7 @@ export default function Interview({
   };
 
   const answers = messages.filter((m) => m.role === "user").length;
+  const lastAssistantMsg = [...messages].reverse().find((m) => m.role === "assistant")?.content;
 
   const generate = async () => {
     stopVoiceSession();
@@ -407,7 +418,7 @@ export default function Interview({
     }
   };
 
-  // Zustand des weißen Kreises im Sprechmodus ableiten
+  // Zustand der Live-Welle im Sprechmodus ableiten
   const orbState: VoiceOrbState =
     voiceActivity === "speaking" || voiceActivity === "listening" || voiceActivity === "transcribing"
       ? voiceActivity
@@ -420,13 +431,33 @@ export default function Interview({
             : "idle";
 
   const voiceError = error || (mic.bad ? mic.msg : "");
+  const isMicActive = orbState === "listening";
+  const isMicBusy =
+    orbState === "transcribing" || orbState === "thinking" || orbState === "downloading" || orbState === "loading";
 
-  const handleOrbClick = () => {
+  const handleMicToggle = () => {
     unlockSpeechAudio();
     if (orbState === "listening") {
-      finishListening();
+      // Pausieren / stummschalten bzw. gesprochenen Text absenden
+      if (liveText.trim()) finishListening();
+      else stopVoiceSession();
     } else if (orbState === "speaking" || orbState === "idle") {
       startListening();
+    }
+  };
+
+  const handleSpeakerClick = () => {
+    if (voice) {
+      const nextMuted = !audioMuted;
+      setAudioMuted(nextMuted);
+      if (nextMuted) stopSpeaking();
+      else if (lastAssistantMsg && orbState === "idle") {
+        unlockSpeechAudio();
+        readAloud(lastAssistantMsg);
+      }
+    } else if (lastAssistantMsg) {
+      unlockSpeechAudio();
+      readAloud(lastAssistantMsg);
     }
   };
 
@@ -439,30 +470,195 @@ export default function Interview({
     }
   };
 
-  return (
-    <div className="modal-backdrop">
-      <div className={`modal interview ${phase} ${phase === "chat" && voice ? "voice-only" : ""}`}>
-        <header className="modal-head">
-          <h2>{existing ? t().newSentencesFor(langLabel(existing.langCode, existing.language)) : t().newIsland}</h2>
-          <div className="modal-head-actions">
-            {phase === "chat" && talk && (
+  const closeAll = () => {
+    stopVoiceSession();
+    onClose();
+  };
+
+  const L = t();
+  const micDockLabel =
+    orbState === "listening"
+      ? L.convMicActive
+      : orbState === "speaking"
+        ? L.voiceSpeaking
+        : orbState === "transcribing"
+          ? L.voiceTranscribing
+          : orbState === "thinking"
+            ? L.voiceThinking
+            : L.convMuted;
+
+  if (phase === "chat") {
+    return (
+      <div className="modal-backdrop conv-backdrop">
+        <div className={`conv-shell ${voice ? "mode-voice" : "mode-text"}`}>
+          <header className="conv-head">
+            <button
+              type="button"
+              className="conv-head-btn"
+              onClick={() => talk && toggleVoice(!voice)}
+              disabled={!talk}
+              title={voice ? L.textSwitch : L.voiceSwitch}
+              aria-label={voice ? L.textSwitch : L.voiceSwitch}
+            >
+              <MenuLinesIcon />
+            </button>
+            <div className="conv-head-title">
+              <span>{voice ? L.convTitleVoice : L.convTitleText}</span>
+            </div>
+            <button
+              type="button"
+              className="conv-head-btn"
+              onClick={onOpenSettings}
+              disabled={!onOpenSettings}
+              title={L.settings}
+              aria-label={L.settings}
+            >
+              <GearIcon />
+            </button>
+          </header>
+
+          {voice && orbState === "idle" && (
+            <div className="conv-status-bar">
+              <MicIcon off size={14} />
+              <span>{L.convMicOff}</span>
+            </div>
+          )}
+
+          {voice ? (
+            <VoiceStage
+              state={orbState}
+              level={audioLevel}
+              bars={audioBars}
+              downloadProgress={stt.progress}
+              headline={L.convReadyTitle}
+              liveText={liveText}
+              lastAssistant={lastAssistantMsg}
+              finished={finished}
+              error={voiceError}
+              onWaveClick={handleMicToggle}
+              onRetry={handleVoiceRetry}
+            />
+          ) : (
+            <>
+              <div className="conv-chat-list" ref={listRef}>
+                {messages.map((m, i) => (
+                  <div key={i} className={`conv-bubble ${m.role}`}>
+                    {m.role === "assistant" && <strong className="conv-speaker">{L.interviewerPrefix} </strong>}
+                    <span>{m.content}</span>
+                    {talk && m.role === "assistant" && (
+                      <button
+                        type="button"
+                        className="conv-replay"
+                        onClick={() => (unlockSpeechAudio(), readAloud(m.content))}
+                        title={L.replay}
+                        aria-label={L.replay}
+                      >
+                        ▶
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {busy && <div className="conv-bubble assistant typing">…</div>}
+                {error && (
+                  <div className="conv-error">
+                    <span>{error}</span>
+                    <button
+                      type="button"
+                      className="conv-retry-btn"
+                      onClick={() => (messages.length && messages.at(-1)!.role === "assistant" ? generate() : ask(messages))}
+                    >
+                      {L.retry}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="conv-input-wrap">
+                <div className="conv-input-pill">
+                  <button
+                    type="button"
+                    className="conv-input-plus"
+                    onClick={() => (answers >= 3 && !busy ? generate() : inputRef.current?.focus())}
+                    title={answers >= 3 ? L.createN(count) : L.addMore}
+                    aria-label={answers >= 3 ? L.createN(count) : L.addMore}
+                  >
+                    +
+                  </button>
+                  <textarea
+                    ref={inputRef}
+                    rows={1}
+                    value={input}
+                    placeholder={finished ? L.addMore : L.convInputPh}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        send();
+                      }
+                    }}
+                    disabled={busy}
+                  />
+                  <button
+                    type="button"
+                    className="conv-send-btn"
+                    onClick={() => send()}
+                    disabled={busy || !input.trim()}
+                    aria-label={L.send}
+                    title={L.send}
+                  >
+                    <SendPlaneIcon />
+                  </button>
+                </div>
+                {mic.msg && <div className={`conv-mic-note ${mic.bad ? "bad" : ""}`}>{mic.msg}</div>}
+              </div>
+            </>
+          )}
+
+          {(answers >= 3 || finished) && (
+            <div className="conv-ready-bar">
+              <span className="conv-ready-hint">{finished ? L.knowsEnough : L.answersSoFar(answers)}</span>
               <button
                 type="button"
-                className="btn ghost small"
-                onClick={() => toggleVoice(!voice)}
+                className={`conv-create-btn ${finished ? "pulse" : ""}`}
+                disabled={busy || answers < 3}
+                onClick={generate}
               >
-                {voice ? t().textSwitch : t().voiceSwitch}
+                {L.createN(count)}
               </button>
-            )}
+            </div>
+          )}
+
+          <ConversationDock
+            settings={s}
+            mode={voice ? "voice" : "text"}
+            canVoice={talk}
+            micActive={isMicActive}
+            micBusy={isMicBusy}
+            micLabel={micDockLabel}
+            audioMuted={audioMuted}
+            plusTitle={answers >= 3 ? L.createN(count) : L.answersSoFar(answers)}
+            plusActive={finished || answers >= 3}
+            plusDisabled={busy || answers < 3}
+            onPlus={generate}
+            onOpenSettings={onOpenSettings}
+            onMicClick={handleMicToggle}
+            onModeChange={(next) => toggleVoice(next === "voice")}
+            onSpeakerClick={handleSpeakerClick}
+            onClose={closeAll}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="modal-backdrop">
+      <div className={`modal interview ${phase}`}>
+        <header className="modal-head">
+          <h2>{existing ? L.newSentencesFor(langLabel(existing.langCode, existing.language)) : L.newIsland}</h2>
+          <div className="modal-head-actions">
             {phase !== "generating" && (
-              <button
-                className="icon-btn"
-                onClick={() => {
-                  stopVoiceSession();
-                  onClose();
-                }}
-                aria-label={t().close}
-              >
+              <button className="icon-btn" onClick={closeAll} aria-label={L.close}>
                 ✕
               </button>
             )}
@@ -473,7 +669,7 @@ export default function Interview({
           <div className="modal-body">
             {!existing && (
               <>
-                <h3>{t().whichLanguage}</h3>
+                <h3>{L.whichLanguage}</h3>
                 <div className="lang-grid">
                   {LANGUAGES.filter((l) => l.code !== s.nativeCode).map((l) => (
                     <button
@@ -487,7 +683,7 @@ export default function Interview({
                     </button>
                   ))}
                 </div>
-                <h3>{t().howWell}</h3>
+                <h3>{L.howWell}</h3>
                 <div className="chips">
                   {LEVELS.map((l) => (
                     <button key={l} className={`chip ${level === l ? "active" : ""}`} onClick={() => setLevel(l)}>
@@ -497,8 +693,8 @@ export default function Interview({
                 </div>
               </>
             )}
-            {existing && <p className="lead">{t().sectionIntro}</p>}
-            <h3>{t().howMany}</h3>
+            {existing && <p className="lead">{L.sectionIntro}</p>}
+            <h3>{L.howMany}</h3>
             <div className="chips">
               {[50, 100, 200].map((n) => (
                 <button key={n} className={`chip ${count === n ? "active" : ""}`} onClick={() => setCount(n)}>
@@ -508,101 +704,10 @@ export default function Interview({
             </div>
             <footer className="modal-foot inline">
               <button className="btn big" disabled={!existing && !langCode} onClick={start}>
-                {t().startInterview}
+                {L.startInterview}
               </button>
             </footer>
           </div>
-        )}
-
-        {phase === "chat" && voice && (
-          <>
-            <VoiceStage
-              state={orbState}
-              level={audioLevel}
-              bars={audioBars}
-              downloadProgress={stt.progress}
-              finished={finished}
-              error={voiceError}
-              onOrbClick={handleOrbClick}
-              onRetry={handleVoiceRetry}
-            />
-            <div className="chat-finish voice-foot">
-              <span className="hint">{finished ? t().knowsEnough : t().answersSoFar(answers)}</span>
-              <button className={`btn ${finished ? "pulse" : "ghost"}`} disabled={busy || answers < 3} onClick={generate}>
-                {t().createN(count)}
-              </button>
-            </div>
-          </>
-        )}
-
-        {phase === "chat" && !voice && (
-          <>
-            <div className="chat-list" ref={listRef}>
-              {messages.map((m, i) => (
-                <div key={i} className={`bubble ${m.role}`}>
-                  {m.content}
-                  {talk && m.role === "assistant" && (
-                    <button className="replay" onClick={() => (unlockSpeechAudio(), readAloud(m.content))} title={t().replay} aria-label={t().replay}>
-                      ▶
-                    </button>
-                  )}
-                </div>
-              ))}
-              {busy && <div className="bubble assistant typing">…</div>}
-              {error && (
-                <div className="error-box">
-                  {error}
-                  <button
-                    className="btn ghost small"
-                    onClick={() => (messages.length && messages.at(-1)!.role === "assistant" ? generate() : ask(messages))}
-                  >
-                    {t().retry}
-                  </button>
-                </div>
-              )}
-            </div>
-            <div className="chat-input">
-              <textarea
-                ref={inputRef}
-                rows={2}
-                className={micState === "recording" ? "live" : ""}
-                value={input}
-                placeholder={finished ? t().addMore : t().yourAnswer}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    send();
-                  }
-                }}
-                disabled={busy}
-              />
-              {talk && (
-                <MicButton
-                  settings={s}
-                  lang={s.nativeCode}
-                  disabled={busy}
-                  onState={(st) => {
-                    if (st === "recording") baseRef.current = inputValRef.current;
-                    setMicState(st);
-                  }}
-                  onStatus={(msg, bad) => setMic({ msg, bad })}
-                  onLive={(text) => setInput(join(baseRef.current, text))}
-                  onText={(text) => setInput(join(baseRef.current, text))}
-                />
-              )}
-              <button className="btn" onClick={() => send()} disabled={busy || !input.trim()}>
-                {t().send}
-              </button>
-            </div>
-            <div className={`mic-hint ${mic.bad ? "bad" : ""}`}>{talk ? mic.msg : t().micNeedsKey}</div>
-            <div className="chat-finish">
-              <span className="hint">{finished ? t().knowsEnough : t().answersSoFar(answers)}</span>
-              <button className={`btn ${finished ? "pulse" : "ghost"}`} disabled={busy || answers < 3} onClick={generate}>
-                {t().createN(count)}
-              </button>
-            </div>
-          </>
         )}
 
         {phase === "generating" && (
@@ -616,7 +721,7 @@ export default function Interview({
             <div className="skill-bar big">
               <div style={{ width: `${(progress.done / Math.max(1, progress.total)) * 100}%` }} />
             </div>
-            <p className="hint">{t().takesMinutes}</p>
+            <p className="hint">{L.takesMinutes}</p>
           </div>
         )}
       </div>

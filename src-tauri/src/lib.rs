@@ -366,6 +366,30 @@ async fn run_cli(
                     ))
                 }
             }
+            "agy" => {
+                let bin = bin.filter(|b| !b.trim().is_empty()).unwrap_or("agy".into());
+                let mut args: Vec<String> = vec![
+                    "--output-format".into(),
+                    "text".into(),
+                    "-p".into(),
+                    "Folge exakt den Systemanweisungen und der Anfrage aus stdin. Antworte ausschließlich mit dem gewünschten Text. Benutze keine Werkzeuge und lies oder schreibe keine Dateien.".into(),
+                ];
+                if let Some(m) = model {
+                    args.push("--model".into());
+                    args.push(m);
+                }
+                let input = format!("{system}\n\n---\n\n{prompt}");
+                let (ok, out, errs) =
+                    run_with_timeout(cli_command(&bin, &args), &input, Duration::from_secs(600))?;
+                if ok && !out.trim().is_empty() {
+                    Ok(out.trim().to_string())
+                } else {
+                    Err(format!(
+                        "Antigravity CLI (agy) meldet einen Fehler: {}",
+                        tail(&format!("{out}\n{errs}"), 600)
+                    ))
+                }
+            }
             other => Err(format!("Unbekannte CLI: {other}")),
         }
     })

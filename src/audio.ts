@@ -1,21 +1,50 @@
 /**
  * Aussprache: Audiodateien erzeugen und abspielen.
+ *  - gemini  → Google Gemini 3.8 Flash TTS (130+ Sprachen), als .wav gespeichert
+ *  - openai  → OpenAI Text-to-Speech / Audio, als .mp3 gespeichert
  *  - system  → macOS-Systemstimmen via `say`, als .m4a gespeichert (kostenlos, offline)
- *  - openai  → OpenAI Text-to-Speech, als .mp3 gespeichert (API-Schlüssel nötig)
- *  - browser → Sprachausgabe des Browsers/Webviews, live (keine Datei)
+ *  - browser → Sprachausgabe des Browsers/Webviews, live (kostenlos, keine Datei)
  */
 import type { Sentence, Settings, Sheet, TtsEngine } from "./types";
 import { audioUrl, isTauri, storeAudio, systemSay, systemVoices, type SystemVoice } from "./platform";
 import { langByCode, langLabel } from "./languages";
 import { t } from "./i18n";
-import { openaiError, authHeader } from "./llm";
+import {
+  openaiError,
+  authHeader,
+  cleanGeminiKey,
+  geminiError,
+  GEMINI_INTERACTIONS,
+  GEMINI_API_REVISION,
+} from "./llm";
+
+export const GEMINI_VOICES = [
+  "Kore",
+  "Puck",
+  "Zephyr",
+  "Charon",
+  "Fenrir",
+  "Aoede",
+  "Leda",
+  "Orus",
+  "Iapetus",
+  "Sulafat",
+  "Achird",
+  "Vindemiatrix",
+] as const;
 
 let os = "browser";
 export const setOs = (name: string) => (os = name);
 
+/**
+ * Bestimmt die tatsächlich aktive Audio-Engine.
+ * Kostenlose Optionen („system“ / „browser“) werden strikt respektiert – auch wenn API-Schlüssel hinterlegt sind.
+ */
 export function effectiveEngine(s: Settings): TtsEngine {
-  if (s.tts === "system" && isTauri && os === "macos") return "system";
-  if (s.tts === "openai" && s.openaiKey) return "openai";
+  if (s.tts === "browser") return "browser";
+  if (s.tts === "system") return isTauri && os === "macos" ? "system" : "browser";
+  if (s.tts === "gemini" && cleanGeminiKey(s.geminiKey)) return "gemini";
+  if (s.tts === "openai" && s.openaiKey.trim()) return "openai";
   return "browser";
 }
 
@@ -66,6 +95,41 @@ export function conversationInstructions(langCode: string, fallbackName: string)
   ].join("\n");
 }
 
+function base64ToBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+/** OpenAI Chat-Audio-Fallback (gpt-audio-mini / gpt-audio-1.5), z. B. nach Abschaltung von gpt-4o-mini-tts */
+async function openaiChatAudio(
+  s: Settings,
+  model: string,
+  instructions: string,
+  text: string,
+  voice: string,
+): Promise<ArrayBuffer> {
+  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeader(s.openaiKey) },
+    body: JSON.stringify({
+      model,
+      modalities: ["text", "audio"],
+      audio: { voice, format: "mp3" },
+      messages: [
+        { role: "system", content: instructions },
+        { role: "user", content: text },
+      ],
+    }),
+  });
+  if (!res.ok) throw await openaiError(res);
+  const json = (await res.json()) as { choices?: { message?: { audio?: { data?: string } } }[] };
+  const data = json.choices?.[0]?.message?.audio?.data;
+  if (!data) throw new Error(t().errEmpty);
+  return base64ToBuffer(data);
+}
+
 export async function openaiSpeech(
   s: Settings,
   langCode: string,
@@ -75,25 +139,89 @@ export async function openaiSpeech(
   style: "learning" | "conversation" = "learning",
 ): Promise<ArrayBuffer> {
   const model = s.openaiTtsModel || "gpt-4o-mini-tts";
+  const chosenVoice = voice || s.openaiVoice || "coral";
+  const instructions =
+    style === "conversation" ? conversationInstructions(langCode, langName) : accentInstructions(langCode, langName);
+
+  if (model.startsWith("gpt-audio")) {
+    return openaiChatAudio(s, model, instructions, text, chosenVoice);
+  }
+
   const res = await fetch("https://api.openai.com/v1/audio/speech", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeader(s.openaiKey) },
     body: JSON.stringify({
       model,
-      voice: voice || s.openaiVoice || "coral",
+      voice: chosenVoice,
       input: text,
       // Nur die gpt-…-tts-Modelle verstehen Regieanweisungen
-      ...(model.startsWith("gpt-")
-        ? {
-            instructions:
-              style === "conversation" ? conversationInstructions(langCode, langName) : accentInstructions(langCode, langName),
-          }
-        : {}),
+      ...(model.startsWith("gpt-") ? { instructions } : {}),
       response_format: "mp3",
     }),
   });
-  if (!res.ok) throw await openaiError(res);
-  return res.arrayBuffer();
+  if (res.ok) return res.arrayBuffer();
+  const err = await openaiError(res.clone());
+  // Automatischer Übergang auf gpt-audio-mini, falls das ältere TTS-Modell abgeschaltet wurde
+  if (res.status === 404 || (res.status === 400 && /model|deprecat/i.test(err.message))) {
+    return openaiChatAudio(s, "gpt-audio-mini", instructions, text, chosenVoice);
+  }
+  throw err;
+}
+
+/** Sprachausgabe über Google Gemini 3.8 Flash TTS (130+ Sprachen, Dialekte & Stil-Anweisungen). Liefert WAV. */
+export async function geminiSpeech(
+  s: Settings,
+  langCode: string,
+  langName: string,
+  text: string,
+  voice?: string,
+  style: "learning" | "conversation" = "learning",
+): Promise<ArrayBuffer> {
+  const key = cleanGeminiKey(s.geminiKey);
+  if (!key) throw new Error(t().errNoGeminiKey);
+  const stylePrompt =
+    style === "conversation" ? conversationInstructions(langCode, langName) : accentInstructions(langCode, langName);
+  const res = await fetch(GEMINI_INTERACTIONS, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": key,
+      "Api-Revision": GEMINI_API_REVISION,
+    },
+    body: JSON.stringify({
+      model: s.geminiTtsModel || "gemini-3.8-flash-tts",
+      store: false,
+      input: [
+        {
+          type: "user_input",
+          content: [
+            {
+              type: "text",
+              text,
+              annotations: [{ type: "speech_metadata", style: stylePrompt }],
+            },
+          ],
+        },
+      ],
+      response_format: { type: "audio" },
+      generation_config: {
+        speech_config: [{ voice: voice || s.geminiVoice || "Kore" }],
+      },
+    }),
+  });
+  if (!res.ok) throw await geminiError(res);
+  const json = (await res.json()) as {
+    steps?: { type?: string; content?: { type?: string; data?: string }[] }[];
+  };
+  let audioData: string | undefined;
+  for (const step of json.steps ?? []) {
+    if (step.type !== "model_output") continue;
+    for (const c of step.content ?? []) {
+      if (c.type === "audio" && c.data) audioData = c.data;
+    }
+  }
+  if (!audioData) throw new Error(t().errEmpty);
+  return base64ToBuffer(audioData);
 }
 
 /** Kurze Hörprobe einer OpenAI-Stimme (ohne zu speichern) */
@@ -103,9 +231,16 @@ export async function previewOpenAI(s: Settings, sheet: Sheet, voice: string): P
   return URL.createObjectURL(new Blob([buf], { type: "audio/mpeg" }));
 }
 
+/** Kurze Hörprobe einer Gemini-Stimme (ohne zu speichern) */
+export async function previewGemini(s: Settings, sheet: Sheet, voice: string): Promise<string> {
+  const text = sheet.sections[0]?.sentences[0]?.target ?? langByCode(sheet.langCode)?.endonym ?? "Hello";
+  const buf = await geminiSpeech(s, sheet.langCode, sheet.language, text, voice);
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+
 /** Erzeugt die Audiodatei für einen Satz. Gibt den Dateinamen zurück (oder undefined bei „browser“). */
 export async function generateAudio(s: Settings, sheet: Sheet, sentence: Sentence): Promise<string | undefined> {
-  let engine = effectiveEngine(s);
+  const engine = effectiveEngine(s);
   if (engine === "system") {
     const voice = sheet.voice || (await bestVoice(sheet.langCode));
     if (voice) {
@@ -113,9 +248,14 @@ export async function generateAudio(s: Settings, sheet: Sheet, sentence: Sentenc
       await systemSay(sentence.target, voice, name);
       return name;
     }
-    // Keine passende Mac-Stimme: lieber OpenAI als eine Stimme mit falschem Akzent
-    if (!s.openaiKey) throw new Error(t().noVoice(langLabel(sheet.langCode, sheet.language)));
-    engine = "openai";
+    // Bewusst kein stiller Wechsel auf bezahlte APIs, wenn der Nutzer kostenlos gewählt hat
+    throw new Error(t().noVoice(langLabel(sheet.langCode, sheet.language)));
+  }
+  if (engine === "gemini") {
+    const buf = await geminiSpeech(s, sheet.langCode, sheet.language, sentence.target, sheet.geminiVoice);
+    const name = `${sheet.id}_${sentence.id}.wav`;
+    await storeAudio(name, buf);
+    return name;
   }
   if (engine === "openai") {
     const buf = await openaiSpeech(s, sheet.langCode, sheet.language, sentence.target, sheet.openaiVoice);

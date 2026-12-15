@@ -5,16 +5,18 @@
  *  - Vorlesen von KI-Nachrichten mit Echtzeit-Audiopegel für die Sprechmodus-Visualisierung
  */
 import type { Settings } from "./types";
-import { authHeader, openaiError } from "./llm";
-import { openaiSpeech } from "./audio";
+import { authHeader, cleanGeminiKey, geminiError, openaiError, GEMINI_INTERACTIONS, GEMINI_API_REVISION } from "./llm";
+import { effectiveEngine, geminiSpeech, openaiSpeech } from "./audio";
 import { langByCode } from "./languages";
 import { t } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
-import { isTauri, osName } from "./platform";
+import { bufferToBase64, isTauri, osName } from "./platform";
 import { readVoiceBars } from "./stt";
 
 export const canTalk = (s: Settings) =>
-  (isTauri || !!s.openaiKey.trim()) && typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
+  (isTauri || !!s.openaiKey.trim() || !!cleanGeminiKey(s.geminiKey)) &&
+  typeof navigator !== "undefined" &&
+  !!navigator.mediaDevices?.getUserMedia;
 
 export type AudioLevelCb = (level: number, bars: number[]) => void;
 
@@ -113,12 +115,62 @@ async function readStream(res: Response, onText: (text: string) => void): Promis
   return text.trim();
 }
 
+/** Wandelt eine fertige Aufnahme über Google Gemini in Text um (Ersatzweg für Gemini-Nutzer im Browser). */
+async function transcribeGemini(s: Settings, audio: Blob, lang?: string, onText?: (text: string) => void): Promise<string> {
+  const key = cleanGeminiKey(s.geminiKey);
+  const data = bufferToBase64(await audio.arrayBuffer());
+  const mime = (audio.type || "audio/webm").split(";")[0];
+  const prompt = lang
+    ? `Transcribe the following speech verbatim in language code "${lang}". Output only the transcript, nothing else.`
+    : "Transcribe the following speech verbatim. Output only the transcript, nothing else.";
+  const res = await fetch(GEMINI_INTERACTIONS, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": key,
+      "Api-Revision": GEMINI_API_REVISION,
+    },
+    body: JSON.stringify({
+      model: "gemini-3.5-transcribe",
+      store: false,
+      input: [
+        {
+          type: "user_input",
+          content: [
+            { type: "audio", data, mime_type: mime },
+            { type: "text", text: prompt },
+          ],
+        },
+      ],
+    }),
+  });
+  if (!res.ok) throw await geminiError(res);
+  const json = (await res.json()) as {
+    steps?: { type?: string; content?: { type?: string; text?: string }[] }[];
+  };
+  const parts: string[] = [];
+  for (const step of json.steps ?? []) {
+    if (step.type !== "model_output") continue;
+    for (const c of step.content ?? []) {
+      if (c.type === "text" && c.text) parts.push(c.text);
+    }
+  }
+  const text = parts.join("").trim();
+  if (text) onText?.(text);
+  return text;
+}
+
 /**
- * Wandelt eine fertige Aufnahme über OpenAI in Text um (Ersatzweg für Browser oder nicht-europäische Sprachen).
+ * Wandelt eine fertige Aufnahme über OpenAI oder Gemini in Text um (Ersatzweg für Browser oder nicht-europäische Sprachen).
  */
 export async function transcribe(s: Settings, audio: Blob, lang?: string, onText?: (text: string) => void): Promise<string> {
-  if (!s.openaiKey.trim()) throw new Error(t().micNeedsKey);
   if (audio.size < 1500) return ""; // zu kurz, nichts gesagt
+  const hasOpenAI = !!s.openaiKey.trim();
+  const hasGemini = !!cleanGeminiKey(s.geminiKey);
+  if (!hasOpenAI && !hasGemini) throw new Error(t().micNeedsKey);
+  if (hasGemini && (!hasOpenAI || s.provider === "gemini-api")) {
+    return transcribeGemini(s, audio, lang, onText);
+  }
   const models = [...new Set(["gpt-4o-transcribe", s.openaiSttModel, "gpt-transcribe", "gpt-4o-mini-transcribe", "whisper-1"].filter(Boolean))];
   let lastErr: Error | null = null;
   for (const model of models) {
@@ -198,8 +250,8 @@ export function stopSpeaking() {
   }
 }
 
-async function playWithAudioElement(buf: ArrayBuffer, my: number, onAudio?: AudioLevelCb): Promise<void> {
-  const url = URL.createObjectURL(new Blob([buf], { type: "audio/mpeg" }));
+async function playWithAudioElement(buf: ArrayBuffer, my: number, onAudio?: AudioLevelCb, mime = "audio/mpeg"): Promise<void> {
+  const url = URL.createObjectURL(new Blob([buf], { type: mime }));
   const audio = speechAudio ?? new Audio();
   audio.src = url;
   await new Promise<void>((resolve) => {
@@ -236,8 +288,8 @@ async function playWithAudioElement(buf: ArrayBuffer, my: number, onAudio?: Audi
   });
 }
 
-/** Spielt einen MP3-Puffer über Web Audio ab und meldet live Frequenzbänder für den Kreis. */
-async function playBufferWithMeter(buf: ArrayBuffer, my: number, onAudio?: AudioLevelCb): Promise<void> {
+/** Spielt einen Audio-Puffer (MP3/WAV) über Web Audio ab und meldet live Frequenzbänder für den Kreis. */
+async function playBufferWithMeter(buf: ArrayBuffer, my: number, onAudio?: AudioLevelCb, mime = "audio/mpeg"): Promise<void> {
   const ctx = getAudioCtx();
   if (ctx.state === "suspended") {
     await ctx.resume().catch(() => {});
@@ -247,7 +299,7 @@ async function playBufferWithMeter(buf: ArrayBuffer, my: number, onAudio?: Audio
     if (ctx.state !== "running") throw new Error("suspended");
     decoded = await ctx.decodeAudioData(buf.slice(0));
   } catch {
-    return playWithAudioElement(buf, my, onAudio);
+    return playWithAudioElement(buf, my, onAudio, mime);
   }
   if (my !== speakToken) return;
 
@@ -344,7 +396,7 @@ function speakWithSynthesis(text: string, langCode: string, my: number, onAudio?
   });
 }
 
-/** Liest eine KI-Nachricht in der angegebenen Sprache vor; löst auf, wenn fertig gesprochen. */
+/** Liest eine KI-Nachricht in der angegebenen Sprache vor; respektiert die gewählte Aussprache-Engine (auch kostenlos). */
 export async function speakText(
   s: Settings,
   text: string,
@@ -356,10 +408,16 @@ export async function speakText(
   activeCleanup?.();
   activeCleanup = null;
 
-  if (!s.openaiKey.trim()) {
+  const engine = effectiveEngine(s);
+  if (engine === "browser" || engine === "system") {
     return speakWithSynthesis(text, langCode, my, onAudio);
+  }
+  if (engine === "gemini") {
+    const buf = await geminiSpeech(s, langCode, langName, text, undefined, "conversation");
+    if (my !== speakToken) return;
+    return playBufferWithMeter(buf, my, onAudio, "audio/wav");
   }
   const buf = await openaiSpeech(s, langCode, langName, text, undefined, "conversation");
   if (my !== speakToken) return;
-  return playBufferWithMeter(buf, my, onAudio);
+  return playBufferWithMeter(buf, my, onAudio, "audio/mpeg");
 }

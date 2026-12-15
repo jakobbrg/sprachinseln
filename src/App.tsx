@@ -184,6 +184,7 @@ export default function App() {
           scoring={!!scoring[sheet.id]}
           rateProgress={() => rateProgress(sheet.id)}
           onDeleted={() => setOpenSheet(null)}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       ) : (
         <Home
@@ -205,6 +206,7 @@ export default function App() {
           update={update}
           onClose={() => setInterview(null)}
           onDone={onInterviewDone}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
       {settingsOpen && <SettingsPanel data={data} update={update} onClose={() => setSettingsOpen(false)} />}

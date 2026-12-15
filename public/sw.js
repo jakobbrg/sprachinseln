@@ -1,5 +1,5 @@
 // Sprachinseln Service Worker – ermöglicht Offline-Lernen in der Handy-App (PWA)
-const CACHE = "sprachinseln-shell-v1";
+const CACHE = "sprachinseln-shell-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

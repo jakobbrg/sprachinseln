@@ -81,7 +81,7 @@ export async function audioUrl(name: string): Promise<string> {
     ? await invoke<ArrayBuffer>("read_audio", { name })
     : await idbOp<ArrayBuffer | undefined>("readonly", (s) => s.get(name));
   if (!buf) throw new Error("Audiodatei fehlt");
-  const type = name.endsWith(".mp3") ? "audio/mpeg" : "audio/mp4";
+  const type = name.endsWith(".mp3") ? "audio/mpeg" : name.endsWith(".wav") ? "audio/wav" : "audio/mp4";
   const url = URL.createObjectURL(new Blob([buf], { type }));
   urlCache.set(name, url);
   return url;
@@ -119,7 +119,7 @@ export async function systemSay(text: string, voice: string, name: string): Prom
 // ------------------------------------------------------------ KI-CLIs
 
 export async function runCli(
-  kind: "claude" | "codex",
+  kind: "claude" | "codex" | "agy",
   bin: string,
   model: string,
   system: string,
@@ -129,7 +129,7 @@ export async function runCli(
   return invoke<string>("run_cli", { kind, bin: bin || null, model: model || null, system, prompt });
 }
 
-export async function checkCli(kind: "claude" | "codex", bin: string): Promise<string> {
+export async function checkCli(kind: "claude" | "codex" | "agy", bin: string): Promise<string> {
   if (!isTauri) throw new Error("Nur in der Desktop-App verfügbar.");
   return invoke<string>("check_cli", { kind, bin: bin || null });
 }

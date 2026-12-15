@@ -178,8 +178,8 @@ export async function startLive(o: LiveOptions): Promise<LiveSession> {
           if (text) o.onText?.(text);
           return text;
         } catch (err) {
-          // Falls Parakeet noch nicht fertig geladen ist und ein OpenAI-Schlüssel da ist → sanfter Ersatz
-          if (o.settings.openaiKey.trim() && blob) {
+          // Falls Parakeet noch nicht fertig geladen ist und ein API-Schlüssel da ist → sanfter Ersatz
+          if ((o.settings.openaiKey.trim() || o.settings.geminiKey.trim()) && blob) {
             return transcribe(o.settings, blob, o.lang, o.onText);
           }
           throw err;

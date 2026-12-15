@@ -1,9 +1,11 @@
 /**
- * Einheitliche KI-Schnittstelle für vier Wege:
+ * Einheitliche KI-Schnittstelle für alle Wege:
+ *  - gemini-api   → Google Gemini API-Schlüssel (Text + 130+ Sprachen TTS + STT)
+ *  - openai-api   → OpenAI API-Schlüssel (Text + Audio + STT)
+ *  - anthropic-api→ Anthropic API-Schlüssel (Text)
+ *  - agy-cli      → Antigravity CLI (nutzt das Google-/Antigravity-Abo)
  *  - claude-cli   → Claude Code CLI (nutzt das Claude Pro/Max-Abo)
  *  - codex-cli    → OpenAI Codex CLI (nutzt das ChatGPT Plus/Pro-Abo)
- *  - anthropic-api→ Anthropic API-Schlüssel
- *  - openai-api   → OpenAI API-Schlüssel
  */
 import Anthropic from "@anthropic-ai/sdk";
 import type { ChatMsg, Settings } from "./types";
@@ -11,13 +13,47 @@ import { runCli } from "./platform";
 import { t } from "./i18n";
 
 export const PROVIDERS: { id: Settings["provider"]; title: string; sub: string; desktopOnly?: boolean }[] = [
-  { id: "openai-api", title: "OpenAI API key", sub: "recommended · pay per use" },
-  { id: "anthropic-api", title: "Anthropic API key", sub: "pay per use" },
+  { id: "gemini-api", title: "Google Gemini API", sub: "Free Tier or pay per use · Text + Audio" },
+  { id: "openai-api", title: "OpenAI API key", sub: "pay per use · Text + Audio" },
+  { id: "anthropic-api", title: "Anthropic API key", sub: "pay per use · Text only" },
+  { id: "agy-cli", title: "Antigravity subscription", sub: "via Antigravity CLI (agy)", desktopOnly: true },
   { id: "claude-cli", title: "Claude subscription", sub: "via Claude Code (claude)", desktopOnly: true },
   { id: "codex-cli", title: "ChatGPT subscription", sub: "via Codex (codex)", desktopOnly: true },
 ];
 
+export const GEMINI_MODELS = [
+  "gemini-4-hydrogen",
+  "gemini-4-neon",
+  "gemini-4-carbon",
+  "gemini-3.5-flash-lite",
+] as const;
+
 const OPENAI = "https://api.openai.com/v1";
+export const GEMINI_INTERACTIONS = "https://generativelanguage.googleapis.com/v1beta/interactions";
+export const GEMINI_API_REVISION = "2026-05-20";
+
+/** Gemini API-Schlüssel säubern (Zeilenumbrüche, Anführungszeichen, Präfix entfernen) */
+export function cleanGeminiKey(raw: string): string {
+  return raw
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, "")
+    .replace(/^GEMINI_API_KEY\s*=\s*/i, "")
+    .replace(/[\s"'`„“”‘’]/g, "");
+}
+
+/** Verständliche Fehlermeldung für typische Gemini-API-Antworten */
+export async function geminiError(res: Response): Promise<Error> {
+  let msg = "";
+  try {
+    const json = await res.json();
+    msg = json?.error?.message ?? json?.message ?? "";
+  } catch {
+    /* kein JSON */
+  }
+  if (res.status === 400 && /api[_ ]?key/i.test(msg)) return new Error(t().errGeminiKey);
+  if (res.status === 401 || res.status === 403) return new Error(msg ? `${t().errGeminiKey} (${msg})` : t().errGeminiKey);
+  if (res.status === 429) return new Error(t().errGeminiQuota);
+  return new Error(`Gemini ${res.status}: ${msg || res.statusText}`);
+}
 
 /**
  * Schlüssel säubern: Beim Kopieren landen oft Zeilenumbrüche, Leerzeichen, Anführungszeichen,
@@ -62,11 +98,14 @@ export function isChatModel(id: string): boolean {
   return /^(gpt-|o\d|chatgpt-)/.test(id) && !/(audio|realtime|tts|transcribe|image|search|embedding|instruct|codex|-\d{4}-\d{2}-\d{2}$)/.test(id);
 }
 
-/** Bestes Sprachausgabe-Modell: gpt-…-tts (versteht Akzent-Anweisungen) vor tts-1-hd/tts-1 */
+/** Bestes Sprachausgabe-Modell: gpt-…-tts oder gpt-audio-… vor tts-1-hd/tts-1 */
 export function bestTtsModel(all: string[]): string {
   const gpt = all.filter((id) => /^gpt-.*tts/.test(id) && !/-\d{4}-\d{2}-\d{2}$/.test(id));
   gpt.sort((a, b) => Number(/mini/.test(a)) - Number(/mini/.test(b)) || b.localeCompare(a, "en", { numeric: true }));
-  return gpt[0] ?? (all.includes("tts-1-hd") ? "tts-1-hd" : all.includes("tts-1") ? "tts-1" : "gpt-4o-mini-tts");
+  if (gpt[0]) return gpt[0];
+  const audio = all.filter((id) => /^gpt-audio/.test(id) && !/-\d{4}-\d{2}-\d{2}$/.test(id));
+  audio.sort((a, b) => Number(!/mini/.test(a)) - Number(!/mini/.test(b)) || b.localeCompare(a, "en", { numeric: true }));
+  return audio[0] ?? (all.includes("tts-1-hd") ? "tts-1-hd" : all.includes("tts-1") ? "tts-1" : "gpt-audio-mini");
 }
 
 /** Beste Spracherkennung für fertige Aufnahmen: gpt-transcribe (aktuell), ältere nur als Ersatz */
@@ -131,6 +170,10 @@ export { authHeader };
 
 export async function complete(s: Settings, system: string, messages: ChatMsg[]): Promise<string> {
   switch (s.provider) {
+    case "gemini-api":
+      return gemini(s, system, messages);
+    case "agy-cli":
+      return runCli("agy", s.agyBin, s.cliModel, system, transcript(messages));
     case "claude-cli":
       return runCli("claude", s.claudeBin, s.cliModel, system, transcript(messages));
     case "codex-cli":
@@ -140,6 +183,43 @@ export async function complete(s: Settings, system: string, messages: ChatMsg[])
     case "openai-api":
       return openai(s, system, messages);
   }
+}
+
+async function gemini(s: Settings, system: string, messages: ChatMsg[]): Promise<string> {
+  const key = cleanGeminiKey(s.geminiKey);
+  if (!key) throw new Error(t().errNoGeminiKey);
+  const input = messages.map((m) => ({
+    type: m.role === "user" ? "user_input" : "model_output",
+    content: [{ type: "text", text: m.content }],
+  }));
+  const res = await fetch(GEMINI_INTERACTIONS, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": key,
+      "Api-Revision": GEMINI_API_REVISION,
+    },
+    body: JSON.stringify({
+      model: s.geminiModel || "gemini-4-hydrogen",
+      system_instruction: system,
+      store: false,
+      input,
+    }),
+  });
+  if (!res.ok) throw await geminiError(res);
+  const json = (await res.json()) as {
+    steps?: { type?: string; content?: { type?: string; text?: string }[] }[];
+  };
+  const parts: string[] = [];
+  for (const step of json.steps ?? []) {
+    if (step.type !== "model_output") continue;
+    for (const c of step.content ?? []) {
+      if (c.type === "text" && c.text) parts.push(c.text);
+    }
+  }
+  const text = parts.join("").trim();
+  if (!text) throw new Error(t().errEmpty);
+  return text;
 }
 
 async function anthropic(s: Settings, system: string, messages: ChatMsg[]): Promise<string> {

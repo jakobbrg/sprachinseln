@@ -1,7 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppData, Rating, Sentence, Sheet } from "../types";
 import { allSentences, mapSentence, mapSheet, type Updater } from "../store";
-import { effectiveEngine, isRunActive, newRun, playSentence, stopPlayback, unlockAudio, voicesFor, wait, bestVoice, previewOpenAI } from "../audio";
+import {
+  effectiveEngine,
+  isRunActive,
+  newRun,
+  playSentence,
+  stopPlayback,
+  unlockAudio,
+  voicesFor,
+  wait,
+  bestVoice,
+  previewOpenAI,
+  previewGemini,
+  GEMINI_VOICES,
+} from "../audio";
 import { OPENAI_VOICES } from "./SettingsForm";
 import { audioUrl, deleteAudio, systemSay, systemVoices, type SystemVoice } from "../platform";
 import { langByCode, langLabel } from "../languages";
@@ -26,6 +39,7 @@ export default function SheetView({
   scoring,
   rateProgress,
   onDeleted,
+  onOpenSettings,
 }: {
   data: AppData;
   sheet: Sheet;
@@ -38,6 +52,7 @@ export default function SheetView({
   scoring: boolean;
   rateProgress: () => void;
   onDeleted: () => void;
+  onOpenSettings?: () => void;
 }) {
   const [rate, setRate] = useState(() => Number(localStorage.getItem("si-rate")) || 1);
   const [pause, setPause] = useState(() => Number(localStorage.getItem("si-pause") ?? 2));
@@ -172,7 +187,7 @@ export default function SheetView({
   const progress = computeProgress(sheet);
   const dismissLevelUp = () => update((d) => mapSheet(d, sheet.id, (sh) => ({ ...sh, stageSeen: progress.current })));
 
-  const regenerateAudio = async (change?: { voice?: string; openaiVoice?: string }) => {
+  const regenerateAudio = async (change?: { voice?: string; openaiVoice?: string; geminiVoice?: string }) => {
     stopPlayback();
     const names = all.map((s) => s.audio).filter(Boolean) as string[];
     await deleteAudio(names);
@@ -186,8 +201,13 @@ export default function SheetView({
     setTimeout(startAudioJob, 600);
   };
 
-  // Stimme erst probehören, dann übernehmen (Neu-Erzeugen kostet bei OpenAI Geld)
-  const currentVoice = engine === "system" ? (sheet.voice ?? "") : (sheet.openaiVoice ?? data.settings.openaiVoice);
+  // Stimme erst probehören, dann übernehmen (Neu-Erzeugen kostet bei Cloud-Stimmen ggf. Geld)
+  const currentVoice =
+    engine === "system"
+      ? (sheet.voice ?? "")
+      : engine === "gemini"
+        ? (sheet.geminiVoice ?? data.settings.geminiVoice ?? "Kore")
+        : (sheet.openaiVoice ?? data.settings.openaiVoice);
   const [pendingVoice, setPendingVoice] = useState<string | null>(null);
   const shownVoice = pendingVoice ?? currentVoice;
   const [previewing, setPreviewing] = useState(false);
@@ -200,6 +220,11 @@ export default function SheetView({
         await systemSay(all[0]?.target ?? "Hola", voice || (await bestVoice(sheet.langCode)), name);
         const a = new Audio(await audioUrl(name));
         a.onended = () => deleteAudio([name]);
+        await a.play();
+      } else if (engine === "gemini") {
+        const url = await previewGemini(data.settings, sheet, voice);
+        const a = new Audio(url);
+        a.onended = () => URL.revokeObjectURL(url);
         await a.play();
       } else {
         const url = await previewOpenAI(data.settings, sheet, voice);
@@ -215,7 +240,13 @@ export default function SheetView({
   };
   const applyVoice = () => {
     if (pendingVoice === null) return;
-    regenerateAudio(engine === "system" ? { voice: pendingVoice } : { openaiVoice: pendingVoice });
+    regenerateAudio(
+      engine === "system"
+        ? { voice: pendingVoice }
+        : engine === "gemini"
+          ? { geminiVoice: pendingVoice }
+          : { openaiVoice: pendingVoice },
+    );
     setPendingVoice(null);
   };
 
@@ -272,6 +303,8 @@ export default function SheetView({
                               </option>
                             ))}
                           </>
+                        ) : engine === "gemini" ? (
+                          GEMINI_VOICES.map((v) => <option key={v}>{v}</option>)
                         ) : (
                           OPENAI_VOICES.map((v) => <option key={v}>{v}</option>)
                         )}
@@ -464,7 +497,14 @@ export default function SheetView({
         </div>
       </div>
 
-      <Tutor data={data} sheet={sheet} update={update} question={question} onQuestionTaken={() => setQuestion(null)} />
+      <Tutor
+        data={data}
+        sheet={sheet}
+        update={update}
+        question={question}
+        onQuestionTaken={() => setQuestion(null)}
+        onOpenSettings={onOpenSettings}
+      />
     </div>
   );
 }

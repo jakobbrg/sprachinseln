@@ -64,7 +64,7 @@ export default function SettingsPanel({ data, update, onClose }: { data: AppData
   };
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop settings-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal wide">
         <header className="modal-head">
           <h2>{tr.settings}</h2>
