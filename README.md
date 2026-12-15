@@ -1,0 +1,66 @@
+# 🏝️ Sprachinseln
+
+**Lerne eine Sprache mit 200 Sätzen, die nur von dir handeln.**
+
+Sprachinseln ist eine Open-Source-Lern-App für den Computer. Statt mit „Der Apfel ist rot“ zu starten, führt deine eigene KI (Claude oder ChatGPT) ein kurzes Interview mit dir und schreibt daraus 200 Sätze über *dein* Leben – deine Arbeit, deine Familie, deine Hobbys, deine Pläne. So kannst du viel schneller anfangen, über dich zu sprechen und dich auszutauschen.
+
+## Funktionen
+
+- **Interview im Chat** – die KI lernt dich kennen und merkt sich dein Profil (lokal, jederzeit in den Einstellungen änderbar).
+- **200 persönliche Sätze** je Abschnitt, in der Zielsprache mit natürlicher Übersetzung (bei anderen Schriften mit Umschrift).
+- **Eine große, gut lesbare Tabelle** pro Sprache: Audio · Satz · Übersetzung · Ampel.
+- **Aussprache** zu jedem Satz als Audiodatei, plus **„Alle abspielen“** mit einstellbarem Tempo, Pausen und Umfang (alles, ein Abschnitt, nur Rot, alles außer Grün).
+- **Ampel-Bewertung** pro Satz (rot / gelb / grün).
+- **„Neue Sätze hinzufügen“** – kurzes Folge-Interview, neue Sätze landen als „Abschnitt 2, 3 …“ unten in der Tabelle.
+- **Sprachlehrer-Sprechblase** – frei verschiebbar; klick drauf und frag nach Grammatik, Vokabeln, Aussprache. Das „?“ in jeder Zeile erklärt den Satz Wort für Wort.
+- **Mehrere Sprachen parallel**, jede als eigene „Insel“ auf der Startseite – mit einer Anzeige von 0–100 %, wie gut du schon bist (von deiner KI eingeschätzt).
+- **Alles lokal.** Keine Server, kein Konto, keine Telemetrie.
+
+## KI anbinden
+
+| Weg | Was du brauchst |
+| --- | --- |
+| **Claude-Abo** (Pro/Max) | [Claude Code](https://docs.anthropic.com/en/docs/claude-code): `npm install -g @anthropic-ai/claude-code`, dann einmal `claude` starten und anmelden |
+| **ChatGPT-Abo** (Plus/Pro) | [Codex CLI](https://github.com/openai/codex): `npm install -g @openai/codex`, dann `codex login` |
+| Anthropic API-Schlüssel | Schlüssel aus der Anthropic Console |
+| OpenAI API-Schlüssel | Schlüssel von platform.openai.com |
+
+Abos lassen sich nicht direkt per Web-API ansprechen. Darum ruft die Desktop-App die offiziellen Kommandozeilen-Programme von Anthropic bzw. OpenAI auf, die mit deinem Abo angemeldet sind.
+
+## Aussprache
+
+- **macOS-Systemstimmen** (Standard auf dem Mac): kostenlos und offline, als `.m4a` gespeichert. Für sehr natürliche Stimmen unter *Systemeinstellungen → Bedienungshilfen → Gesprochene Inhalte → Systemstimme → Stimmen verwalten* die „Premium“-Stimmen deiner Zielsprache laden. Pro Insel lässt sich die Stimme im Menü „⋯“ wählen.
+- **OpenAI-Stimmen**: sehr natürlich, als `.mp3` gespeichert, braucht einen OpenAI API-Schlüssel.
+- **Eingebaute Sprachausgabe**: liest live vor (Windows/Linux und Browser).
+
+## Starten & bauen
+
+Voraussetzungen: [Node.js](https://nodejs.org) ≥ 20 und [Rust](https://rustup.rs) (für die Desktop-App).
+
+```bash
+npm install
+npm run tauri dev      # Desktop-App im Entwicklungsmodus
+npm run tauri build    # fertige App (.app/.dmg, .msi, .deb …)
+npm run dev            # nur Web-Version im Browser (http://localhost:1420, API-Schlüssel nötig)
+```
+
+## Wo liegen meine Daten?
+
+In der Desktop-App im App-Datenordner (z. B. `~/Library/Application Support/org.sprachinseln.app/` auf dem Mac): `data.json` mit allen Sätzen und Bewertungen, eine Sicherung `data.backup.json` und der Ordner `audio/`. In der Web-Version im Browser-Speicher.
+
+## Aufbau
+
+```
+src/              React-Oberfläche (TypeScript)
+  prompts.ts      alle Anweisungen an die KI – hier lässt sich am meisten verbessern
+  llm.ts          Anbindung Claude/ChatGPT (CLI oder API)
+  audio.ts        Aussprache erzeugen und abspielen
+  components/     Startseite, Interview, Tabelle, Sprachlehrer, Einstellungen
+src-tauri/        Desktop-Hülle (Rust): Speicher, Audio, Aufruf der KI-CLIs
+```
+
+Beiträge sind willkommen – besonders bessere Prompts, weitere Stimmen-Anbieter und Übersetzungen der Oberfläche.
+
+## Lizenz
+
+MIT
