@@ -2,6 +2,41 @@
 
 **Lerne eine Sprache mit 200 Sätzen, die nur von dir handeln.**
 
+## Download (English)
+
+### Mac
+
+1. Go to the **[latest release](https://github.com/jakobbrg/sprachinseln/releases/latest)** and download **`Sprachinseln-Mac.zip`** (works on Intel and Apple Silicon).
+2. Double-click the ZIP to unpack it, then drag **Sprachinseln** into your **Applications** folder.
+3. Open the app.
+
+**“Apple could not verify Sprachinseln …” or “unidentified developer”?**
+That is normal. The app is free and open source, so it is not registered with Apple (that costs money). To allow it once:
+
+1. In the warning, click **Done** (not “Move to Trash”).
+2. Open **System Settings → Privacy & Security**.
+3. Scroll down. Next to “Sprachinseln was blocked …” click **Open Anyway**, and confirm with your password.
+
+You only need to do this once. On older macOS versions you can also **right-click the app → Open → Open**.
+
+Still not working, or macOS says the app is “damaged”? Open the **Terminal** app, paste this line, press Enter, then open the app again:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Sprachinseln.app
+```
+
+### Windows
+
+On the [latest release](https://github.com/jakobbrg/sprachinseln/releases/latest), download the file ending in **`-setup.exe`** and run it (if there is none yet, Windows is coming with the next release). If Windows shows “Windows protected your PC”, click **More info → Run anyway**.
+
+### First start
+
+Enter your own **OpenAI API key** (create one at [platform.openai.com/api-keys](https://platform.openai.com/api-keys)). It stays on your computer.
+
+### Updates
+
+The app checks for new versions when it starts and offers to install them. Your sentences and progress are kept.
+
 Sprachinseln ist eine Open-Source-Lern-App für den Computer. Statt mit „Der Apfel ist rot“ zu starten, führt deine eigene KI (Claude oder ChatGPT) ein kurzes Interview mit dir und schreibt daraus 200 Sätze über *dein* Leben – deine Arbeit, deine Familie, deine Hobbys, deine Pläne. So kannst du viel schneller anfangen, über dich zu sprechen und dich auszutauschen.
 
 ## Funktionen
@@ -53,7 +88,7 @@ npm run tauri build -- --target universal-apple-darwin --bundles app
 ditto -c -k --keepParent src-tauri/target/universal-apple-darwin/release/bundle/macos/Sprachinseln.app release/Sprachinseln-Mac.zip
 ```
 
-Die ZIP läuft auf Intel- und Apple-Silicon-Macs. Weil die App nicht bei Apple beglaubigt ist, muss sie beim ersten Start einmal freigegeben werden: Rechtsklick auf die App → **Öffnen**, oder unter *Systemeinstellungen → Datenschutz & Sicherheit → Dennoch öffnen*. Jede Person trägt beim ersten Start ihren **eigenen** OpenAI API-Schlüssel ein.
+Die ZIP läuft auf Intel- und Apple-Silicon-Macs. Weil die App nicht bei Apple beglaubigt ist, muss sie beim ersten Start einmal freigegeben werden (Schritt für Schritt oben unter *Download*). Jede Person trägt beim ersten Start ihren **eigenen** OpenAI API-Schlüssel ein.
 
 Die Ad-hoc-Signatur (`codesign -s -`) übernimmt der Build selbst (`bundle.macOS.signingIdentity: "-"`).
 

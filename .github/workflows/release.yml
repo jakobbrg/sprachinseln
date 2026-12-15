@@ -50,7 +50,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: Sprachinseln v__VERSION__
-          releaseBody: Neue Version. Die App bietet das Update beim nächsten Start selbst an.
+          releaseBody: "New version. The app offers this update on its next start. New here? See the download guide: https://github.com/jakobbrg/sprachinseln#download-english"
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
