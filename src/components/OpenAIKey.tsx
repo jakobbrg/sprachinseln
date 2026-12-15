@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Settings } from "../types";
 import { openaiModels } from "../llm";
+import { t } from "../i18n";
 
 /** Eingabe für den OpenAI API-Schlüssel mit Prüfung und Modellauswahl */
 export default function OpenAIKey({
@@ -20,12 +21,12 @@ export default function OpenAIKey({
     if (!key.trim()) return;
     setState({ busy: true });
     try {
-      const list = await openaiModels(key);
+      const { chat: list, tts } = await openaiModels(key);
       setModels(list);
       // Gewähltes Modell behalten, sonst das empfohlene nehmen
       const model = list.includes(value.openaiModel) ? value.openaiModel : (list[0] ?? value.openaiModel);
-      onChange({ ...value, openaiKey: key.trim(), openaiModel: model });
-      setState({ busy: false, ok: true, msg: "Schlüssel funktioniert." });
+      onChange({ ...value, openaiKey: key.trim(), openaiModel: model, openaiTtsModel: tts });
+      setState({ busy: false, ok: true, msg: "ok" });
       onStatus?.(true);
     } catch (e) {
       setModels([]);
@@ -43,7 +44,7 @@ export default function OpenAIKey({
   return (
     <div className="openai-key">
       <label>
-        OpenAI API-Schlüssel
+        {t().openaiKey}
         <div className="row">
           <input
             type="password"
@@ -59,24 +60,22 @@ export default function OpenAIKey({
             placeholder="sk-…"
           />
           <button type="button" className="btn ghost" disabled={state.busy || !value.openaiKey.trim()} onClick={() => check()}>
-            {state.busy ? "Prüfe …" : "Prüfen"}
+            {state.busy ? t().checking : t().check}
           </button>
         </div>
       </label>
-      {state.msg && <p className={`status ${state.ok ? "ok" : "bad"}`}>{state.ok ? "✓ " : ""}{state.msg}</p>}
+      {state.msg && <p className={`status ${state.ok ? "ok" : "bad"}`}>{state.ok ? `✓ ${t().keyWorks}` : state.msg}</p>}
       {!state.msg && (
-        <p className="hint small">
-          Einen Schlüssel erstellst du unter platform.openai.com → API keys. Er bleibt nur auf diesem Computer gespeichert.
-        </p>
+        <p className="hint small">{t().keyHint}</p>
       )}
       {models.length > 0 && (
         <label>
-          Modell
+          {t().model}
           <select value={value.openaiModel} onChange={(e) => onChange({ ...value, openaiModel: e.target.value })}>
             {models.map((m, i) => (
               <option key={m} value={m}>
                 {m}
-                {i === 0 ? " (empfohlen)" : ""}
+                {i === 0 ? ` ${t().recommended}` : ""}
               </option>
             ))}
           </select>

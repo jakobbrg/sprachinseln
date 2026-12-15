@@ -1,3 +1,5 @@
+import { detectUiLang, type UiLang } from "./i18n";
+
 export type ProviderId = "claude-cli" | "codex-cli" | "anthropic-api" | "openai-api";
 export type TtsEngine = "system" | "openai" | "browser";
 
@@ -6,6 +8,8 @@ export type Rating = 0 | 1 | 2 | 3;
 
 export interface Settings {
   setupDone: boolean;
+  /** Sprache der Oberfläche */
+  uiLang: UiLang;
   provider: ProviderId;
   nativeLanguage: string;
   nativeCode: string;
@@ -18,6 +22,8 @@ export interface Settings {
   openaiModel: string;
   tts: TtsEngine;
   openaiVoice: string;
+  /** OpenAI-Sprachmodell (gpt-…-tts versteht Akzent-Anweisungen) */
+  openaiTtsModel: string;
   bubblePos?: { x: number; y: number };
 }
 
@@ -60,6 +66,8 @@ export interface Sheet {
   createdAt: string;
   sections: Section[];
   voice?: string;
+  /** Eigene OpenAI-Stimme für diese Insel */
+  openaiVoice?: string;
   score?: Score;
   tutor: ChatMsg[];
 }
@@ -74,9 +82,10 @@ export interface AppData {
 
 export const defaultSettings: Settings = {
   setupDone: false,
+  uiLang: detectUiLang(),
   provider: "openai-api",
-  nativeLanguage: "Deutsch",
-  nativeCode: "de",
+  nativeLanguage: detectUiLang() === "de" ? "Deutsch" : "Englisch",
+  nativeCode: detectUiLang() === "de" ? "de" : "en",
   claudeBin: "",
   codexBin: "",
   cliModel: "",
@@ -86,6 +95,7 @@ export const defaultSettings: Settings = {
   openaiModel: "",
   tts: "openai",
   openaiVoice: "coral",
+  openaiTtsModel: "gpt-4o-mini-tts",
 };
 
 export const emptyData = (): AppData => ({

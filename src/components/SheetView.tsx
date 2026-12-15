@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppData, Rating, Sentence, Sheet } from "../types";
 import { allSentences, mapSentence, mapSheet, type Updater } from "../store";
-import { effectiveEngine, isRunActive, newRun, playSentence, stopPlayback, voicesFor, wait, bestVoice } from "../audio";
+import { effectiveEngine, isRunActive, newRun, playSentence, stopPlayback, voicesFor, wait, bestVoice, previewOpenAI } from "../audio";
+import { OPENAI_VOICES } from "./SettingsForm";
 import { audioUrl, deleteAudio, systemSay, systemVoices, type SystemVoice } from "../platform";
-import { langByCode } from "../languages";
+import { langByCode, langLabel } from "../languages";
+import { t, sectionLabel } from "../i18n";
 import type { AudioProgress } from "../App";
 import Tutor from "./Tutor";
 
 const RATES = [0.5, 0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5];
 const PAUSES = [0, 1, 2, 3, 5, 8];
-const RATING_LABEL = ["", "Kann ich noch nicht", "Fast", "Sitzt"];
 
 export default function SheetView({
   data,
@@ -54,6 +55,7 @@ export default function SheetView({
   pauseRef.current = pause;
 
   const engine = effectiveEngine(data.settings);
+  const langName = langLabel(sheet.langCode, sheet.language);
   const all = allSentences(sheet);
   const counts = useMemo(() => {
     const c = [0, 0, 0, 0];
@@ -125,30 +127,54 @@ export default function SheetView({
   const setRating = (s: Sentence, r: Rating) =>
     update((d) => mapSentence(d, sheet.id, s.id, (x) => ({ ...x, rating: x.rating === r ? 0 : r })));
 
-  const regenerateAudio = async (voice?: string) => {
+  const regenerateAudio = async (change?: { voice?: string; openaiVoice?: string }) => {
     stopPlayback();
     const names = all.map((s) => s.audio).filter(Boolean) as string[];
     await deleteAudio(names);
     update((d) =>
       mapSheet(d, sheet.id, (sh) => ({
         ...sh,
-        voice: voice ?? sh.voice,
+        ...change,
         sections: sh.sections.map((sec) => ({ ...sec, sentences: sec.sentences.map((x) => ({ ...x, audio: undefined })) })),
       })),
     );
     setTimeout(startAudioJob, 600);
   };
 
+  // Stimme erst probehören, dann übernehmen (Neu-Erzeugen kostet bei OpenAI Geld)
+  const currentVoice = engine === "system" ? (sheet.voice ?? "") : (sheet.openaiVoice ?? data.settings.openaiVoice);
+  const [pendingVoice, setPendingVoice] = useState<string | null>(null);
+  const shownVoice = pendingVoice ?? currentVoice;
+  const [previewing, setPreviewing] = useState(false);
   const previewVoice = async (voice: string) => {
-    const name = `${sheet.id}_probe_${Date.now()}.m4a`;
-    await systemSay(all[0]?.target ?? "Hola", voice || (await bestVoice(sheet.langCode)), name);
-    const a = new Audio(await audioUrl(name));
-    a.play();
-    a.onended = () => deleteAudio([name]);
+    setPreviewing(true);
+    try {
+      if (engine === "system") {
+        const name = `${sheet.id}_probe_${Date.now()}.m4a`;
+        await systemSay(all[0]?.target ?? "Hola", voice || (await bestVoice(sheet.langCode)), name);
+        const a = new Audio(await audioUrl(name));
+        a.onended = () => deleteAudio([name]);
+        await a.play();
+      } else {
+        const url = await previewOpenAI(data.settings, sheet, voice);
+        const a = new Audio(url);
+        a.onended = () => URL.revokeObjectURL(url);
+        await a.play();
+      }
+    } catch (e) {
+      alert(String(e).replace(/^Error: /, ""));
+    } finally {
+      setPreviewing(false);
+    }
+  };
+  const applyVoice = () => {
+    if (pendingVoice === null) return;
+    regenerateAudio(engine === "system" ? { voice: pendingVoice } : { openaiVoice: pendingVoice });
+    setPendingVoice(null);
   };
 
   const remove = async () => {
-    if (!confirm(`Die Insel „${sheet.language}“ mit allen ${all.length} Sätzen wirklich löschen? Das lässt sich nicht rückgängig machen.`)) return;
+    if (!confirm(t().confirmDelete(langName, all.length))) return;
     stopPlayback();
     await deleteAudio(all.map((s) => s.audio).filter(Boolean) as string[]);
     update((d) => ({ ...d, sheets: d.sheets.filter((x) => x.id !== sheet.id) }));
@@ -156,18 +182,20 @@ export default function SheetView({
   };
 
   const lang = langByCode(sheet.langCode);
+  const tr = t();
+  const RATING_LABEL = ["", tr.rate1, tr.rate2, tr.rate3];
   let rowNo = 0;
 
   return (
     <div className="sheet-view">
       <header className="sheet-top">
         <button className="btn ghost" onClick={onBack}>
-          ← Inseln
+          {tr.back}
         </button>
         <div className="sheet-title">
           <h1>{lang?.endonym ?? sheet.language}</h1>
           <span>
-            {sheet.language} · {all.length} Sätze · <i className="dot g" /> {counts[3]} <i className="dot y" /> {counts[2]} <i className="dot r" /> {counts[1]}
+            {langName} · {all.length} {tr.sentences} · <i className="dot g" /> {counts[3]} <i className="dot y" /> {counts[2]} <i className="dot r" /> {counts[1]}
             {sheet.score && (
               <>
                 {" "}
@@ -178,38 +206,50 @@ export default function SheetView({
         </div>
         <div className="sheet-actions">
           <button className="btn" onClick={onAddSection}>
-            + Neue Sätze hinzufügen
+            {tr.addSentences}
           </button>
           <div className="menu-wrap">
-            <button className="icon-btn" onClick={() => setMenu((m) => !m)} aria-label="Mehr">
+            <button className="icon-btn" onClick={() => setMenu((m) => !m)} aria-label={tr.more}>
               ⋯
             </button>
             {menu && (
-              <div className="menu" onMouseLeave={() => setMenu(false)}>
-                {engine === "system" && (
+              <div className="menu">
+                {engine !== "browser" && (
                   <label>
-                    Stimme
+                    {tr.voice}
                     <div className="row">
-                      <select value={sheet.voice ?? ""} onChange={(e) => regenerateAudio(e.target.value)}>
-                        <option value="">Automatisch (beste Stimme)</option>
-                        {voices.map((v) => (
-                          <option key={v.name} value={v.name}>
-                            {v.name} · {v.locale}
-                          </option>
-                        ))}
+                      <select value={shownVoice} onChange={(e) => setPendingVoice(e.target.value)}>
+                        {engine === "system" ? (
+                          <>
+                            <option value="">{tr.autoVoice}</option>
+                            {voices.map((v) => (
+                              <option key={v.name} value={v.name}>
+                                {v.name} · {v.locale}
+                              </option>
+                            ))}
+                          </>
+                        ) : (
+                          OPENAI_VOICES.map((v) => <option key={v}>{v}</option>)
+                        )}
                       </select>
-                      <button className="btn ghost small" onClick={() => previewVoice(sheet.voice ?? "")}>
-                        Probe
+                      <button className="btn ghost small" disabled={previewing} onClick={() => previewVoice(shownVoice)}>
+                        {previewing ? "…" : tr.preview}
                       </button>
                     </div>
+                    {engine === "system" && voices.length === 0 && <p className="status bad">{tr.noVoice(langName)}</p>}
+                    {pendingVoice !== null && pendingVoice !== currentVoice && (
+                      <button className="btn small apply-voice" onClick={applyVoice}>
+                        {tr.applyVoice}
+                      </button>
+                    )}
                   </label>
                 )}
-                {engine !== "browser" && <button onClick={() => regenerateAudio()}>Aussprache neu erzeugen</button>}
+                {engine !== "browser" && <button onClick={() => regenerateAudio()}>{tr.regenAudio}</button>}
                 <button disabled={scoring} onClick={rateProgress}>
-                  {scoring ? "KI schätzt ein …" : "Fortschritt einschätzen lassen"}
+                  {scoring ? tr.rating : tr.rateProgress}
                 </button>
                 <button className="danger" onClick={remove}>
-                  Insel löschen
+                  {tr.deleteIsland}
                 </button>
               </div>
             )}
@@ -219,23 +259,23 @@ export default function SheetView({
 
       <div className="playbar">
         <button className={`play-main ${runningScope ? "on" : ""}`} onClick={() => playAll(scope)}>
-          {runningScope ? "■ Stopp" : "▶ Alle abspielen"}
+          {runningScope ? tr.stop : tr.playAll}
         </button>
         <label>
-          Umfang
+          {tr.scope}
           <select value={scope} onChange={(e) => setScope(e.target.value)}>
-            <option value="all">Alle Sätze</option>
-            <option value="open">Alles außer Grün</option>
-            <option value="red">Nur Rot</option>
+            <option value="all">{tr.allSentences}</option>
+            <option value="open">{tr.notGreen}</option>
+            <option value="red">{tr.onlyRed}</option>
             {sheet.sections.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.title}
+                {sectionLabel(s.title)}
               </option>
             ))}
           </select>
         </label>
         <label>
-          Tempo
+          {tr.tempo}
           <select value={rate} onChange={(e) => setRate(Number(e.target.value))}>
             {RATES.map((r) => (
               <option key={r} value={r}>
@@ -245,7 +285,7 @@ export default function SheetView({
           </select>
         </label>
         <label>
-          Pause
+          {tr.pause}
           <select value={pause} onChange={(e) => setPause(Number(e.target.value))}>
             {PAUSES.map((p) => (
               <option key={p} value={p}>
@@ -256,16 +296,16 @@ export default function SheetView({
         </label>
         <label className="toggle">
           <input type="checkbox" checked={hideNative} onChange={(e) => (setHideNative(e.target.checked), setRevealed(new Set()))} />
-          Übersetzung verdecken
+          {tr.hideTranslation}
         </label>
         {audioJob && (
           <span className={`audio-job ${audioJob.error ? "bad" : ""}`} title={audioJob.error}>
             {audioJob.error ? (
               <>
-                Aussprache-Fehler <button className="link" onClick={startAudioJob}>erneut</button>
+                {tr.audioError}: {audioJob.error.replace(/^Error: /, "")} <button className="link" onClick={startAudioJob}>{tr.again}</button>
               </>
             ) : (
-              `Aussprache wird erzeugt … ${audioJob.done}/${audioJob.total}`
+              tr.generatingAudio(audioJob.done, audioJob.total)
             )}
           </span>
         )}
@@ -284,10 +324,10 @@ export default function SheetView({
           <thead>
             <tr>
               <th>#</th>
-              <th>Audio</th>
-              <th>{sheet.language}</th>
-              <th>{data.settings.nativeLanguage}</th>
-              <th>Wie gut?</th>
+              <th>{tr.audio}</th>
+              <th>{langName}</th>
+              <th>{langLabel(data.settings.nativeCode, data.settings.nativeLanguage)}</th>
+              <th>{tr.howWellCol}</th>
               <th />
             </tr>
           </thead>
@@ -296,10 +336,10 @@ export default function SheetView({
               <tr className="section-row">
                 <td colSpan={6}>
                   <div className="section-head">
-                    <h2>{sec.title}</h2>
-                    <span>{sec.sentences.length} Sätze</span>
+                    <h2>{sectionLabel(sec.title)}</h2>
+                    <span>{sec.sentences.length} {tr.sentences}</span>
                     <button className={`btn ghost small ${runningScope === sec.id ? "on" : ""}`} onClick={() => playAll(sec.id)}>
-                      {runningScope === sec.id ? "■ Stopp" : "▶ Abschnitt abspielen"}
+                      {runningScope === sec.id ? tr.stop : tr.playSection}
                     </button>
                   </div>
                 </td>
@@ -314,8 +354,8 @@ export default function SheetView({
                       <button
                         className={`audio-btn ${current === s.id ? "on" : ""} ${!s.audio && engine !== "browser" ? "pending" : ""}`}
                         onClick={() => (current === s.id && !runningScope ? (stopPlayback(), setCurrent(null)) : playOne(s))}
-                        aria-label="Satz anhören"
-                        title={s.audio || engine === "browser" ? "Anhören" : "Wird beim Anklicken erzeugt"}
+                        aria-label={tr.listenAria}
+                        title={s.audio || engine === "browser" ? tr.listen : tr.listenLater}
                       >
                         {current === s.id ? "❚❚" : "▶"}
                       </button>
@@ -327,12 +367,12 @@ export default function SheetView({
                     <td
                       className={`native ${hidden ? "veiled" : ""}`}
                       onClick={() => hidden && setRevealed((r) => new Set(r).add(s.id))}
-                      title={hidden ? "Zum Aufdecken klicken" : undefined}
+                      title={hidden ? tr.reveal : undefined}
                     >
                       {s.native}
                     </td>
                     <td>
-                      <div className="ampel" role="radiogroup" aria-label="Wie gut kannst du den Satz?">
+                      <div className="ampel" role="radiogroup" aria-label={tr.ratingGroup}>
                         {([1, 2, 3] as Rating[]).map((r) => (
                           <button
                             key={r}
@@ -349,8 +389,8 @@ export default function SheetView({
                     <td>
                       <button
                         className="ask-btn"
-                        title="Den Sprachlehrer zu diesem Satz fragen"
-                        onClick={() => setQuestion(`Erklär mir bitte diesen Satz Wort für Wort und die Grammatik dahinter: „${s.target}“ (${s.native})`)}
+                        title={tr.askTutor}
+                        onClick={() => setQuestion(tr.explainSentence(s.target, s.native))}
                       >
                         ?
                       </button>
@@ -363,7 +403,7 @@ export default function SheetView({
         </table>
         <div className="sheet-end">
           <button className="btn big" onClick={onAddSection}>
-            + Neue Sätze hinzufügen
+            {tr.addSentences}
           </button>
         </div>
       </div>

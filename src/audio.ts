@@ -6,7 +6,8 @@
  */
 import type { Sentence, Settings, Sheet, TtsEngine } from "./types";
 import { audioUrl, isTauri, storeAudio, systemSay, systemVoices, type SystemVoice } from "./platform";
-import { preferredLocale } from "./languages";
+import { langByCode, langLabel } from "./languages";
+import { t } from "./i18n";
 import { openaiError } from "./llm";
 
 let os = "browser";
@@ -24,42 +25,77 @@ export function voicesFor(langCode: string, voices: SystemVoice[]): SystemVoice[
   return voices.filter((v) => v.locale.split(/[_-]/)[0] === langCode && !NOVELTY.test(v.name));
 }
 
-/** Wählt die natürlichste installierte Stimme (Premium > Erweitert > Standard). */
+/** Wählt die natürlichste installierte Stimme (Premium > Erweitert > Standard), bevorzugt die Hauptregion. */
 export async function bestVoice(langCode: string): Promise<string> {
   const list = voicesFor(langCode, await systemVoices());
-  const pref = preferredLocale[langCode];
+  const pref = langByCode(langCode)?.locale.replace("-", "_");
   const rank = (v: SystemVoice) =>
     (/(Premium)/i.test(v.name) ? 40 : 0) +
-    (/(Erweitert|Enhanced|Verbessert)/i.test(v.name) ? 30 : 0) +
+    (/(Erweitert|Enhanced|Verbessert|Optimiert)/i.test(v.name) ? 30 : 0) +
     (!v.name.includes("(") ? 10 : 0) +
-    (pref && v.locale === pref ? 5 : 0);
+    (pref && v.locale === pref ? 15 : 0);
   return [...list].sort((a, b) => rank(b) - rank(a))[0]?.name ?? "";
+}
+
+/**
+ * Regieanweisung für die OpenAI-Stimme. Auf Englisch, weil das Modell
+ * englischen Anweisungen am zuverlässigsten folgt; die Region legt den Akzent fest.
+ */
+export function accentInstructions(langCode: string, fallbackName: string): string {
+  const l = langByCode(langCode);
+  const lang = l?.en ?? fallbackName;
+  return [
+    `Voice: a native speaker of ${lang} reading to a language learner.`,
+    `Accent: ${l?.accent ?? `native ${lang}`}${l ? ` (${l.locale})` : ""}. Never use an English, American or any foreign accent.`,
+    `Pronunciation: pronounce every word, sound and liaison exactly as an educated native speaker would, with natural native intonation and rhythm.`,
+    `Pacing: calm and clear, slightly slower than normal conversation, without exaggerating.`,
+    `Read the text exactly as written. Do not add, translate or explain anything.`,
+  ].join("\n");
+}
+
+async function openaiSpeech(s: Settings, langCode: string, langName: string, text: string, voice?: string): Promise<ArrayBuffer> {
+  const model = s.openaiTtsModel || "gpt-4o-mini-tts";
+  const res = await fetch("https://api.openai.com/v1/audio/speech", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.openaiKey.trim()}` },
+    body: JSON.stringify({
+      model,
+      voice: voice || s.openaiVoice || "coral",
+      input: text,
+      // Nur die gpt-…-tts-Modelle verstehen Regieanweisungen
+      ...(model.startsWith("gpt-") ? { instructions: accentInstructions(langCode, langName) } : {}),
+      response_format: "mp3",
+    }),
+  });
+  if (!res.ok) throw await openaiError(res);
+  return res.arrayBuffer();
+}
+
+/** Kurze Hörprobe einer OpenAI-Stimme (ohne zu speichern) */
+export async function previewOpenAI(s: Settings, sheet: Sheet, voice: string): Promise<string> {
+  const text = sheet.sections[0]?.sentences[0]?.target ?? langByCode(sheet.langCode)?.endonym ?? "Hello";
+  const buf = await openaiSpeech(s, sheet.langCode, sheet.language, text, voice);
+  return URL.createObjectURL(new Blob([buf], { type: "audio/mpeg" }));
 }
 
 /** Erzeugt die Audiodatei für einen Satz. Gibt den Dateinamen zurück (oder undefined bei „browser“). */
 export async function generateAudio(s: Settings, sheet: Sheet, sentence: Sentence): Promise<string | undefined> {
-  const engine = effectiveEngine(s);
+  let engine = effectiveEngine(s);
   if (engine === "system") {
     const voice = sheet.voice || (await bestVoice(sheet.langCode));
-    const name = `${sheet.id}_${sentence.id}.m4a`;
-    await systemSay(sentence.target, voice, name);
-    return name;
+    if (voice) {
+      const name = `${sheet.id}_${sentence.id}.m4a`;
+      await systemSay(sentence.target, voice, name);
+      return name;
+    }
+    // Keine passende Mac-Stimme: lieber OpenAI als eine Stimme mit falschem Akzent
+    if (!s.openaiKey) throw new Error(t().noVoice(langLabel(sheet.langCode, sheet.language)));
+    engine = "openai";
   }
   if (engine === "openai") {
-    const res = await fetch("https://api.openai.com/v1/audio/speech", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.openaiKey.trim()}` },
-      body: JSON.stringify({
-        model: "gpt-4o-mini-tts",
-        voice: s.openaiVoice || "coral",
-        input: sentence.target,
-        instructions: `Sprich in perfekter, muttersprachlicher Aussprache (${sheet.language}), klar und natürlich, in ruhigem Tempo.`,
-        response_format: "mp3",
-      }),
-    });
-    if (!res.ok) throw await openaiError(res);
+    const buf = await openaiSpeech(s, sheet.langCode, sheet.language, sentence.target, sheet.openaiVoice);
     const name = `${sheet.id}_${sentence.id}.mp3`;
-    await storeAudio(name, await res.arrayBuffer());
+    await storeAudio(name, buf);
     return name;
   }
   return undefined;
@@ -80,9 +116,13 @@ function speakBrowser(text: string, lang: string, rate: number, my: number): Pro
   return new Promise((resolve) => {
     if (!("speechSynthesis" in window)) return resolve();
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = lang;
+    const locale = langByCode(lang)?.locale ?? lang;
+    u.lang = locale;
     u.rate = rate;
-    const voice = speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith(lang));
+    const voices = speechSynthesis.getVoices();
+    const norm = (x: string) => x.toLowerCase().replace("_", "-");
+    const voice =
+      voices.find((v) => norm(v.lang) === norm(locale)) ?? voices.find((v) => norm(v.lang).startsWith(lang + "-") || norm(v.lang) === lang);
     if (voice) u.voice = voice;
     u.onend = u.onerror = () => resolve();
     if (my !== token) return resolve();

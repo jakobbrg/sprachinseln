@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { AppData } from "../types";
 import type { Updater } from "../store";
 import SettingsForm from "./SettingsForm";
+import { t } from "../i18n";
 
 export default function SettingsPanel({ data, update, onClose }: { data: AppData; update: Updater; onClose: () => void }) {
   const [draft, setDraft] = useState(data.settings);
@@ -13,8 +14,8 @@ export default function SettingsPanel({ data, update, onClose }: { data: AppData
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal wide">
         <header className="modal-head">
-          <h2>Einstellungen</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Schließen">
+          <h2>{t().settings}</h2>
+          <button className="icon-btn" onClick={onClose} aria-label={t().close}>
             ✕
           </button>
         </header>
@@ -22,22 +23,22 @@ export default function SettingsPanel({ data, update, onClose }: { data: AppData
           <SettingsForm value={draft} onChange={setDraft} />
           {data.profile && (
             <section className="profile-box">
-              <h3>Was die KI über dich weiß</h3>
+              <h3>{t().profileTitle}</h3>
               <textarea
                 value={data.profile}
                 rows={8}
                 onChange={(e) => update((d) => ({ ...d, profile: e.target.value }))}
               />
-              <p className="hint small">Du kannst dein Profil hier direkt korrigieren. Es fließt in neue Sätze und den Sprachlehrer ein.</p>
+              <p className="hint small">{t().profileHint}</p>
             </section>
           )}
         </div>
         <footer className="modal-foot">
           <button className="btn ghost" onClick={onClose}>
-            Abbrechen
+            {t().cancel}
           </button>
           <button className="btn" onClick={save}>
-            Speichern
+            {t().save}
           </button>
         </footer>
       </div>

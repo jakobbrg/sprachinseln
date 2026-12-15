@@ -5,6 +5,7 @@ import { mapSentence, mapSheet, ratingBasis, allSentences, type Updater } from "
 import { generateAudio, setOs, effectiveEngine } from "./audio";
 import { complete, extractJson } from "./llm";
 import { scorePrompt, scoreSystem } from "./prompts";
+import { setUiLang, t } from "./i18n";
 import Home from "./components/Home";
 import SheetView from "./components/SheetView";
 import Interview, { type InterviewMode } from "./components/Interview";
@@ -150,7 +151,9 @@ export default function App() {
     setAfterInterview(sheetId);
   };
 
-  if (!data) return <div className="loading">Sprachinseln wird geladen …</div>;
+  if (!data) return <div className="loading">{t().loading}</div>;
+  setUiLang(data.settings.uiLang);
+  document.documentElement.lang = data.settings.uiLang;
 
   if (!data.settings.setupDone) {
     return <Welcome data={data} update={update} />;

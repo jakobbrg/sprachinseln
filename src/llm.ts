@@ -8,12 +8,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { ChatMsg, Settings } from "./types";
 import { runCli } from "./platform";
+import { t } from "./i18n";
 
 export const PROVIDERS: { id: Settings["provider"]; title: string; sub: string; desktopOnly?: boolean }[] = [
-  { id: "openai-api", title: "OpenAI API-Schlüssel", sub: "empfohlen · bezahlt pro Nutzung" },
-  { id: "anthropic-api", title: "Anthropic API-Schlüssel", sub: "bezahlt pro Nutzung" },
-  { id: "claude-cli", title: "Claude-Abo", sub: "über Claude Code (claude)", desktopOnly: true },
-  { id: "codex-cli", title: "ChatGPT-Abo", sub: "über Codex (codex)", desktopOnly: true },
+  { id: "openai-api", title: "OpenAI API key", sub: "recommended · pay per use" },
+  { id: "anthropic-api", title: "Anthropic API key", sub: "pay per use" },
+  { id: "claude-cli", title: "Claude subscription", sub: "via Claude Code (claude)", desktopOnly: true },
+  { id: "codex-cli", title: "ChatGPT subscription", sub: "via Codex (codex)", desktopOnly: true },
 ];
 
 const OPENAI = "https://api.openai.com/v1";
@@ -26,15 +27,13 @@ export async function openaiError(res: Response): Promise<Error> {
   } catch {
     /* kein JSON */
   }
-  if (res.status === 401) return new Error("Der OpenAI API-Schlüssel ist ungültig. Bitte prüfe ihn in den Einstellungen.");
+  if (res.status === 401) return new Error(t().errKey);
   if (res.status === 429)
     return new Error(
-      /quota|billing|credit/i.test(msg)
-        ? "Dein OpenAI-Konto hat kein Guthaben mehr. Lade unter platform.openai.com → Billing Guthaben auf."
-        : "OpenAI meldet zu viele Anfragen gleichzeitig. Bitte kurz warten und erneut versuchen.",
+      /quota|billing|credit/i.test(msg) ? t().errQuota : t().errRate,
     );
   if (res.status === 404 && /model/i.test(msg))
-    return new Error(`Das Modell ist für deinen Schlüssel nicht verfügbar. Wähle in den Einstellungen ein anderes. (${msg})`);
+    return new Error(`${t().errModel} (${msg})`);
   return new Error(msg || `OpenAI-Fehler ${res.status}`);
 }
 
@@ -45,17 +44,26 @@ export function isChatModel(id: string): boolean {
   return /^(gpt-|o\d|chatgpt-)/.test(id) && !/(audio|realtime|tts|transcribe|image|search|embedding|instruct|codex|-\d{4}-\d{2}-\d{2}$)/.test(id);
 }
 
-/** Prüft den Schlüssel und liefert die nutzbaren Modelle (beste zuerst). */
-export async function openaiModels(key: string): Promise<string[]> {
+/** Bestes Sprachausgabe-Modell: gpt-…-tts (versteht Akzent-Anweisungen) vor tts-1-hd/tts-1 */
+export function bestTtsModel(all: string[]): string {
+  const gpt = all.filter((id) => /^gpt-.*tts/.test(id) && !/-\d{4}-\d{2}-\d{2}$/.test(id));
+  gpt.sort((a, b) => Number(/mini/.test(a)) - Number(/mini/.test(b)) || b.localeCompare(a, "en", { numeric: true }));
+  return gpt[0] ?? (all.includes("tts-1-hd") ? "tts-1-hd" : all.includes("tts-1") ? "tts-1" : "gpt-4o-mini-tts");
+}
+
+/** Prüft den Schlüssel und liefert die nutzbaren Modelle (beste zuerst) plus das beste Sprachmodell. */
+export async function openaiModels(key: string): Promise<{ chat: string[]; tts: string }> {
   const res = await fetch(`${OPENAI}/models`, { headers: { Authorization: `Bearer ${key.trim()}` } });
   if (!res.ok) throw await openaiError(res);
-  const ids: string[] = ((await res.json()).data ?? []).map((m: { id: string }) => m.id).filter(isChatModel);
+  const all: string[] = ((await res.json()).data ?? []).map((m: { id: string }) => m.id);
+  const ids = all.filter(isChatModel);
   const rank = (id: string) => {
     const i = PREFERRED.findIndex((r) => r.test(id));
     return i < 0 ? 99 : i;
   };
   // Innerhalb gleicher Stufe die neueste Version zuerst (z. B. gpt-5.2 vor gpt-5.1)
-  return ids.sort((a, b) => rank(a) - rank(b) || b.localeCompare(a, "en", { numeric: true }));
+  const chat = ids.sort((a, b) => rank(a) - rank(b) || b.localeCompare(a, "en", { numeric: true }));
+  return { chat, tts: bestTtsModel(all) };
 }
 
 /** Gesprächsverlauf als Text für CLIs, die nur einen einzelnen Prompt annehmen */
@@ -95,7 +103,7 @@ async function anthropic(s: Settings, system: string, messages: ChatMsg[]): Prom
   // Neuere Parameter sind evtl. noch nicht im SDK-Typ enthalten
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const res = await client.beta.messages.create(params as any);
-  if (res.stop_reason === "refusal") throw new Error("Die KI hat diese Anfrage abgelehnt.");
+  if (res.stop_reason === "refusal") throw new Error(t().errRefused);
   return res.content
     .map((b) => (b.type === "text" ? b.text : ""))
     .join("")
@@ -103,7 +111,7 @@ async function anthropic(s: Settings, system: string, messages: ChatMsg[]): Prom
 }
 
 async function openai(s: Settings, system: string, messages: ChatMsg[]): Promise<string> {
-  if (!s.openaiKey) throw new Error("Bitte in den Einstellungen einen OpenAI API-Schlüssel eintragen.");
+  if (!s.openaiKey) throw new Error(t().errNoKey);
   const res = await fetch(`${OPENAI}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.openaiKey.trim()}` },
@@ -115,9 +123,9 @@ async function openai(s: Settings, system: string, messages: ChatMsg[]): Promise
   if (!res.ok) throw await openaiError(res);
   const json = await res.json();
   const choice = json.choices?.[0];
-  if (choice?.message?.refusal) throw new Error("Die KI hat diese Anfrage abgelehnt.");
+  if (choice?.message?.refusal) throw new Error(t().errRefused);
   const text = String(choice?.message?.content ?? "").trim();
-  if (!text) throw new Error("OpenAI hat eine leere Antwort geschickt. Bitte erneut versuchen.");
+  if (!text) throw new Error(t().errEmpty);
   return text;
 }
 

@@ -11,7 +11,8 @@ import {
   sentencesPrompt,
   sentencesSystem,
 } from "../prompts";
-import { LANGUAGES, LEVELS, langByCode } from "../languages";
+import { LANGUAGES, LEVELS, langByCode, langLabel, levelLabel } from "../languages";
+import { t, getUiLang } from "../i18n";
 
 export type InterviewMode = { kind: "language" } | { kind: "section"; sheetId: string };
 
@@ -105,7 +106,7 @@ export default function Interview({
     setPhase("generating");
     setError("");
     const parts = Math.ceil(count / BATCH);
-    setProgress({ done: 0, total: parts + 1, label: "Die KI fasst zusammen, was sie über dich erfahren hat …" });
+    setProgress({ done: 0, total: parts + 1, label: t().summarizing });
     try {
       const transcript = messages
         .map((m) => `${m.role === "user" ? "Lernende Person" : "Interviewer"}: ${m.content}`)
@@ -117,7 +118,7 @@ export default function Interview({
         ]),
       );
       let done = 1;
-      setProgress({ done, total: parts + 1, label: `Deine Sätze werden geschrieben … (0 von ${parts} Teilen)` });
+      setProgress({ done, total: parts + 1, label: t().writing(0, parts) });
 
       const avoid = existing ? allSentences(existing).map((x) => x.target) : [];
       const themes = batchThemes(language, !existing, parts);
@@ -150,7 +151,7 @@ export default function Interview({
                 rating: 0 as const,
               }));
             done++;
-            setProgress({ done, total: parts + 1, label: `Deine Sätze werden geschrieben … (${done - 1} von ${parts} Teilen)` });
+            setProgress({ done, total: parts + 1, label: t().writing(done - 1, parts) });
             return out;
           } catch (e) {
             lastErr = e;
@@ -170,7 +171,7 @@ export default function Interview({
       });
       const section: Section = {
         id: uid(),
-        title: `Abschnitt ${sectionNo} · ${prof.title || "Über mich"}`,
+        title: t().sectionTitle(sectionNo, prof.title || t().aboutMe),
         createdAt: new Date().toISOString(),
         sentences,
       };
@@ -205,9 +206,9 @@ export default function Interview({
     <div className="modal-backdrop">
       <div className={`modal interview ${phase}`}>
         <header className="modal-head">
-          <h2>{existing ? `Neue Sätze für ${existing.language}` : "Neue Sprachinsel"}</h2>
+          <h2>{existing ? t().newSentencesFor(langLabel(existing.langCode, existing.language)) : t().newIsland}</h2>
           {phase !== "generating" && (
-            <button className="icon-btn" onClick={onClose} aria-label="Schließen">
+            <button className="icon-btn" onClick={onClose} aria-label={t().close}>
               ✕
             </button>
           )}
@@ -217,7 +218,7 @@ export default function Interview({
           <div className="modal-body">
             {!existing && (
               <>
-                <h3>Welche Sprache willst du lernen?</h3>
+                <h3>{t().whichLanguage}</h3>
                 <div className="lang-grid">
                   {LANGUAGES.filter((l) => l.code !== s.nativeCode).map((l) => (
                     <button
@@ -227,26 +228,24 @@ export default function Interview({
                       onClick={() => setLangCode(l.code)}
                     >
                       <b>{l.endonym}</b>
-                      <span>{l.name}</span>
+                      <span>{getUiLang() === "en" ? l.en : l.name}</span>
                     </button>
                   ))}
                 </div>
-                <h3>Wie gut kannst du sie schon?</h3>
+                <h3>{t().howWell}</h3>
                 <div className="chips">
                   {LEVELS.map((l) => (
                     <button key={l} className={`chip ${level === l ? "active" : ""}`} onClick={() => setLevel(l)}>
-                      {l}
+                      {levelLabel(l)}
                     </button>
                   ))}
                 </div>
               </>
             )}
             {existing && (
-              <p className="lead">
-                Ein kurzes Interview – dann schreibt deine KI neue Sätze, die unten als neuer Abschnitt in deiner Tabelle landen.
-              </p>
+              <p className="lead">{t().sectionIntro}</p>
             )}
-            <h3>Wie viele Sätze?</h3>
+            <h3>{t().howMany}</h3>
             <div className="chips">
               {[50, 100, 200].map((n) => (
                 <button key={n} className={`chip ${count === n ? "active" : ""}`} onClick={() => setCount(n)}>
@@ -256,7 +255,7 @@ export default function Interview({
             </div>
             <footer className="modal-foot inline">
               <button className="btn big" disabled={!existing && !langCode} onClick={start}>
-                Interview starten
+                {t().startInterview}
               </button>
             </footer>
           </div>
@@ -275,7 +274,7 @@ export default function Interview({
                 <div className="error-box">
                   {error}
                   <button className="btn ghost small" onClick={() => (messages.length && messages.at(-1)!.role === "assistant" ? generate() : ask(messages))}>
-                    Erneut versuchen
+                    {t().retry}
                   </button>
                 </div>
               )}
@@ -285,7 +284,7 @@ export default function Interview({
                 ref={inputRef}
                 rows={2}
                 value={input}
-                placeholder={finished ? "Möchtest du noch etwas ergänzen?" : "Deine Antwort …"}
+                placeholder={finished ? t().addMore : t().yourAnswer}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
@@ -296,13 +295,13 @@ export default function Interview({
                 disabled={busy}
               />
               <button className="btn" onClick={send} disabled={busy || !input.trim()}>
-                Senden
+                {t().send}
               </button>
             </div>
             <div className="chat-finish">
-              <span className="hint">{finished ? "Deine KI weiß genug über dich." : `${answers} Antworten – ab 3 kannst du jederzeit loslegen.`}</span>
+              <span className="hint">{finished ? t().knowsEnough : t().answersSoFar(answers)}</span>
               <button className={`btn ${finished ? "pulse" : "ghost"}`} disabled={busy || answers < 3} onClick={generate}>
-                {count} Sätze erstellen
+                {t().createN(count)}
               </button>
             </div>
           </>
@@ -319,7 +318,7 @@ export default function Interview({
             <div className="skill-bar big">
               <div style={{ width: `${(progress.done / Math.max(1, progress.total)) * 100}%` }} />
             </div>
-            <p className="hint">Das dauert meist ein bis drei Minuten. Danach wird die Aussprache erzeugt.</p>
+            <p className="hint">{t().takesMinutes}</p>
           </div>
         )}
       </div>

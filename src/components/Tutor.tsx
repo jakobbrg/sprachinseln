@@ -4,6 +4,8 @@ import { mapSheet, type Updater } from "../store";
 import { complete } from "../llm";
 import { tutorSystem } from "../prompts";
 import Markdown from "./Markdown";
+import { t } from "../i18n";
+import { langLabel } from "../languages";
 
 const SIZE = 64;
 
@@ -113,20 +115,20 @@ export default function Tutor({
         >
           <header>
             <div>
-              <strong>Dein Sprachlehrer</strong>
-              <span>{sheet.language} · Grammatik, Wörter, Aussprache</span>
+              <strong>{t().tutorTitle}</strong>
+              <span>{t().tutorSub(langLabel(sheet.langCode, sheet.language))}</span>
             </div>
             <div className="tutor-actions">
               {sheet.tutor.length > 0 && (
                 <button
                   className="link"
                   onClick={() => update((d) => mapSheet(d, sheet.id, (sh) => ({ ...sh, tutor: [] })))}
-                  title="Gespräch leeren"
+                  title={t().clearTitle}
                 >
-                  leeren
+                  {t().clear}
                 </button>
               )}
-              <button className="icon-btn small" onClick={() => setOpen(false)} aria-label="Schließen">
+              <button className="icon-btn small" onClick={() => setOpen(false)} aria-label={t().close}>
                 ✕
               </button>
             </div>
@@ -134,11 +136,11 @@ export default function Tutor({
           <div className="tutor-list" ref={listRef}>
             {sheet.tutor.length === 0 && (
               <div className="tutor-empty">
-                <p>Frag mich alles zu {sheet.language}:</p>
+                <p>{t().askMe(langLabel(sheet.langCode, sheet.language))}</p>
                 {[
-                  "Erklär mir die wichtigste Grammatik in meinen ersten Sätzen.",
-                  "Welche 10 Wörter aus meinen Sätzen sind am nützlichsten?",
-                  `Lass uns ein kurzes Gespräch auf ${sheet.language} üben.`,
+                  t().tutorQ1,
+                  t().tutorQ2,
+                  t().tutorQ3(langLabel(sheet.langCode, sheet.language)),
                 ].map((q) => (
                   <button key={q} className="chip" onClick={() => send(q)}>
                     {q}
@@ -158,7 +160,7 @@ export default function Tutor({
             <textarea
               rows={2}
               value={input}
-              placeholder="Frage stellen …"
+              placeholder={t().askPlaceholder}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
@@ -168,7 +170,7 @@ export default function Tutor({
               }}
             />
             <button className="btn" onClick={() => send(input)} disabled={busy || !input.trim()}>
-              Fragen
+              {t().ask}
             </button>
           </div>
         </section>
@@ -179,8 +181,8 @@ export default function Tutor({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        title="Sprachlehrer fragen (verschiebbar)"
-        aria-label="Sprachlehrer öffnen"
+        title={t().tutorBubble}
+        aria-label={t().tutorOpen}
       >
         <svg viewBox="0 0 48 48" width="34" height="34" aria-hidden="true">
           <path d="M8 10h32a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4H22l-9 8v-8H8a4 4 0 0 1-4-4V14a4 4 0 0 1 4-4z" fill="currentColor" />

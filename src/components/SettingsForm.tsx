@@ -3,21 +3,47 @@ import type { Settings } from "../types";
 import { PROVIDERS, complete } from "../llm";
 import { LANGUAGES } from "../languages";
 import { checkCli, dataLocation, isTauri, osName } from "../platform";
+import { t, getUiLang } from "../i18n";
 import OpenAIKey from "./OpenAIKey";
+import UiLangSwitch from "./UiLangSwitch";
 
-const OPENAI_VOICES = ["coral", "alloy", "ash", "ballad", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"];
+export const OPENAI_VOICES = ["coral", "alloy", "ash", "ballad", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"];
 
-export default function SettingsForm({
-  value,
-  onChange,
-}: {
-  value: Settings;
-  onChange: (s: Settings) => void;
-}) {
+const PROVIDER_DE: Record<string, [string, string]> = {
+  "openai-api": ["OpenAI API-Schlüssel", "empfohlen · bezahlt pro Nutzung"],
+  "anthropic-api": ["Anthropic API-Schlüssel", "bezahlt pro Nutzung"],
+  "claude-cli": ["Claude-Abo", "über Claude Code (claude)"],
+  "codex-cli": ["ChatGPT-Abo", "über Codex (codex)"],
+};
+
+/** Muttersprache wählen – Namen in der Sprache der Oberfläche */
+export function NativeLanguageSelect({ value, onChange }: { value: Settings; onChange: (s: Settings) => void }) {
+  const en = getUiLang() === "en";
+  return (
+    <select
+      value={value.nativeCode}
+      onChange={(e) => {
+        const l = LANGUAGES.find((x) => x.code === e.target.value)!;
+        onChange({ ...value, nativeCode: l.code, nativeLanguage: l.name });
+      }}
+    >
+      {[...LANGUAGES]
+        .sort((a, b) => (en ? a.en : a.name).localeCompare(en ? b.en : b.name))
+        .map((l) => (
+          <option key={l.code} value={l.code}>
+            {en ? l.en : l.name} · {l.endonym}
+          </option>
+        ))}
+    </select>
+  );
+}
+
+export default function SettingsForm({ value, onChange }: { value: Settings; onChange: (s: Settings) => void }) {
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...value, [k]: v });
   const [test, setTest] = useState<{ busy: boolean; msg?: string; ok?: boolean }>({ busy: false });
   const [os, setOs] = useState("browser");
   const [where, setWhere] = useState("");
+  const tr = t();
 
   useEffect(() => {
     osName().then(setOs);
@@ -30,23 +56,30 @@ export default function SettingsForm({
       let version = "";
       if (value.provider === "claude-cli") version = await checkCli("claude", value.claudeBin);
       if (value.provider === "codex-cli") version = await checkCli("codex", value.codexBin);
-      const answer = await complete(value, "Antworte nur mit dem Wort: Hallo", [{ role: "user", content: "Test" }]);
-      setTest({ busy: false, ok: true, msg: `Verbunden${version ? ` (${version})` : ""} – Antwort: „${answer.slice(0, 60)}“` });
+      const answer = await complete(value, "Reply with exactly one word: Hello", [{ role: "user", content: "Test" }]);
+      setTest({ busy: false, ok: true, msg: `${tr.connected}${version ? ` (${version})` : ""} – ${tr.answer}: “${answer.slice(0, 60)}”` });
     } catch (e) {
       setTest({ busy: false, ok: false, msg: String(e).replace(/^Error: /, "") });
     }
   };
 
   const macSystem = isTauri && os === "macos";
+  const de = getUiLang() === "de";
 
   return (
     <div className="settings-form">
       <section>
-        <h3>Deine KI</h3>
-        <p className="hint">Mit der KI führst du das Interview, sie schreibt deine Sätze, erklärt Grammatik und schätzt deinen Fortschritt ein.</p>
+        <h3>{tr.uiLanguage}</h3>
+        <UiLangSwitch value={value} onChange={onChange} />
+      </section>
+
+      <section>
+        <h3>{tr.yourAI}</h3>
+        <p className="hint">{tr.yourAIHint}</p>
         <div className="provider-grid">
           {PROVIDERS.map((p) => {
             const disabled = p.desktopOnly && !isTauri;
+            const [title, sub] = de ? PROVIDER_DE[p.id] : [p.title, p.sub];
             return (
               <button
                 key={p.id}
@@ -58,8 +91,8 @@ export default function SettingsForm({
                   setTest({ busy: false });
                 }}
               >
-                <strong>{p.title}</strong>
-                <span>{disabled ? "nur in der Desktop-App" : p.sub}</span>
+                <strong>{title}</strong>
+                <span>{disabled ? tr.desktopOnly : sub}</span>
               </button>
             );
           })}
@@ -67,42 +100,38 @@ export default function SettingsForm({
 
         {value.provider === "claude-cli" && (
           <div className="provider-help">
-            <p>
-              Sprachinseln nutzt dein <b>Claude Pro- oder Max-Abo</b> über <b>Claude Code</b>. Einmalig im Terminal installieren und anmelden:
-            </p>
+            <p>{tr.claudeHelp}</p>
             <pre>npm install -g @anthropic-ai/claude-code{"\n"}claude</pre>
             <label>
-              Pfad zu „claude“ (leer lassen = automatisch suchen)
+              {tr.pathClaude}
               <input value={value.claudeBin} onChange={(e) => set("claudeBin", e.target.value)} placeholder="claude" />
             </label>
           </div>
         )}
         {value.provider === "codex-cli" && (
           <div className="provider-help">
-            <p>
-              Sprachinseln nutzt dein <b>ChatGPT Plus- oder Pro-Abo</b> über die <b>Codex CLI</b>. Einmalig installieren und mit ChatGPT anmelden:
-            </p>
+            <p>{tr.codexHelp}</p>
             <pre>npm install -g @openai/codex{"\n"}codex login</pre>
             <label>
-              Pfad zu „codex“ (leer lassen = automatisch suchen)
+              {tr.pathCodex}
               <input value={value.codexBin} onChange={(e) => set("codexBin", e.target.value)} placeholder="codex" />
             </label>
           </div>
         )}
         {(value.provider === "claude-cli" || value.provider === "codex-cli") && (
           <label>
-            Modell (optional, z. B. „opus“, „sonnet“ oder „gpt-5“)
-            <input value={value.cliModel} onChange={(e) => set("cliModel", e.target.value)} placeholder="Standard des Abos" />
+            {tr.cliModel}
+            <input value={value.cliModel} onChange={(e) => set("cliModel", e.target.value)} placeholder={tr.cliModelPh} />
           </label>
         )}
         {value.provider === "anthropic-api" && (
           <div className="provider-help">
             <label>
-              Anthropic API-Schlüssel
+              {tr.anthropicKey}
               <input type="password" value={value.anthropicKey} onChange={(e) => set("anthropicKey", e.target.value)} placeholder="sk-ant-…" />
             </label>
             <label>
-              Modell
+              {tr.model}
               <input value={value.anthropicModel} onChange={(e) => set("anthropicModel", e.target.value)} />
             </label>
           </div>
@@ -112,51 +141,41 @@ export default function SettingsForm({
             <OpenAIKey value={value} onChange={onChange} />
           </div>
         )}
-        <div className="test-row">
-          <button type="button" className="btn ghost" onClick={runTest} disabled={test.busy}>
-            {test.busy ? "Teste Verbindung …" : "Verbindung testen"}
-          </button>
-          {test.msg && <span className={test.ok ? "ok" : "bad"}>{test.msg}</span>}
-        </div>
+        {value.provider !== "openai-api" && (
+          <div className="test-row">
+            <button type="button" className="btn ghost" onClick={runTest} disabled={test.busy}>
+              {test.busy ? tr.testing : tr.testConnection}
+            </button>
+            {test.msg && <span className={test.ok ? "ok" : "bad"}>{test.msg}</span>}
+          </div>
+        )}
       </section>
 
       <section>
-        <h3>Deine Muttersprache</h3>
-        <select
-          value={value.nativeCode}
-          onChange={(e) => {
-            const l = LANGUAGES.find((x) => x.code === e.target.value)!;
-            onChange({ ...value, nativeCode: l.code, nativeLanguage: l.name });
-          }}
-        >
-          {LANGUAGES.map((l) => (
-            <option key={l.code} value={l.code}>
-              {l.name} · {l.endonym}
-            </option>
-          ))}
-        </select>
+        <h3>{tr.nativeLanguage}</h3>
+        <NativeLanguageSelect value={value} onChange={onChange} />
       </section>
 
       <section>
-        <h3>Aussprache</h3>
+        <h3>{tr.pronunciation}</h3>
         <div className="radio-list">
           <label>
             <input type="radio" checked={value.tts === "openai"} onChange={() => set("tts", "openai")} />
             <span>
-              <b>OpenAI-Stimmen</b> – sehr natürlich, als MP3 gespeichert, läuft über denselben OpenAI API-Schlüssel (geringe Kosten pro Satz).
+              <b>{tr.ttsOpenAI}</b> {tr.ttsOpenAIText}
             </span>
           </label>
           <label className={!macSystem ? "muted" : ""}>
             <input type="radio" checked={value.tts === "system"} disabled={!macSystem} onChange={() => set("tts", "system")} />
             <span>
-              <b>Systemstimmen von macOS</b> – kostenlos, offline, als Audiodatei gespeichert.
-              <small> Tipp: Unter Systemeinstellungen → Bedienungshilfen → Gesprochene Inhalte → Systemstimme → Stimmen verwalten „Premium“-Stimmen laden – die klingen fast menschlich.</small>
+              <b>{tr.ttsSystem}</b> {tr.ttsSystemText}
+              <small> {tr.ttsSystemTip}</small>
             </span>
           </label>
           <label>
             <input type="radio" checked={value.tts === "browser"} onChange={() => set("tts", "browser")} />
             <span>
-              <b>Eingebaute Sprachausgabe</b> – live vorgelesen, ohne Dateien.
+              <b>{tr.ttsBrowser}</b> {tr.ttsBrowserText}
             </span>
           </label>
         </div>
@@ -164,12 +183,12 @@ export default function SettingsForm({
           <div className="row">
             {value.provider !== "openai-api" && (
               <label>
-                OpenAI API-Schlüssel
+                {tr.openaiKey}
                 <input type="password" value={value.openaiKey} onChange={(e) => set("openaiKey", e.target.value)} placeholder="sk-…" />
               </label>
             )}
             <label>
-              Stimme
+              {tr.voice}
               <select value={value.openaiVoice} onChange={(e) => set("openaiVoice", e.target.value)}>
                 {OPENAI_VOICES.map((v) => (
                   <option key={v}>{v}</option>
@@ -180,7 +199,11 @@ export default function SettingsForm({
         )}
       </section>
 
-      {where && <p className="hint small">Deine Daten liegen nur lokal: {where}</p>}
+      {where && (
+        <p className="hint small">
+          {tr.dataLocal} {where}
+        </p>
+      )}
     </div>
   );
 }

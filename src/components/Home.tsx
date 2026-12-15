@@ -1,6 +1,7 @@
 import type { AppData } from "../types";
 import { allSentences } from "../store";
-import { langByCode } from "../languages";
+import { langByCode, langLabel } from "../languages";
+import { t } from "../i18n";
 import Logo from "./Logo";
 
 /** Ruhige Linienzeichnung einer Insel, je Sprache leicht anders platziert */
@@ -56,10 +57,10 @@ export default function Home({
           <Logo size={44} />
           <div>
             <h1>Sprachinseln</h1>
-            <p>Deine Sätze. Deine Sprache.</p>
+            <p>{t().tagline}</p>
           </div>
         </div>
-        <button className="icon-btn" onClick={onSettings} title="Einstellungen" aria-label="Einstellungen">
+        <button className="icon-btn" onClick={onSettings} title={t().settings} aria-label={t().settings}>
           ⚙
         </button>
       </header>
@@ -76,11 +77,11 @@ export default function Home({
               <button className="island-sheet" onClick={() => onOpen(sh.id)}>
                 <IslandArt seed={sh.langCode} />
                 <span className="endonym">{langByCode(sh.langCode)?.endonym ?? sh.language}</span>
-                <span className="lang-name">{sh.language}</span>
+                <span className="lang-name">{langLabel(sh.langCode, sh.language)}</span>
                 <span className="sheet-meta">
-                  {all.length} Sätze · {sh.sections.length} {sh.sections.length === 1 ? "Abschnitt" : "Abschnitte"}
+                  {all.length} {t().sentences} · {sh.sections.length} {sh.sections.length === 1 ? t().section1 : t().sectionN}
                 </span>
-                <span className="mini-ampel" title="Deine Ampel-Bewertungen">
+                <span className="mini-ampel" title={t().ampelTitle}>
                   <i className="g" style={{ width: `${pct(counts[3])}%` }} />
                   <i className="y" style={{ width: `${pct(counts[2])}%` }} />
                   <i className="r" style={{ width: `${pct(counts[1])}%` }} />
@@ -88,7 +89,7 @@ export default function Home({
               </button>
               <div className="skill">
                 <div className="skill-head">
-                  <span>So gut bist du schon</span>
+                  <span>{t().howGood}</span>
                   <strong>{sh.score ? `${score} %` : "–"}</strong>
                 </div>
                 <div className="skill-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={score}>
@@ -97,11 +98,11 @@ export default function Home({
                 <div className="skill-foot">
                   <span className="skill-comment">
                     {scoring[sh.id]
-                      ? "Deine KI schätzt gerade ein …"
-                      : sh.score?.comment || "Bewerte deine Sätze mit der Ampel – dann schätzt die KI deinen Stand ein."}
+                      ? t().rating
+                      : sh.score?.comment || t().rateHint}
                   </span>
                   <button className="link" disabled={scoring[sh.id]} onClick={() => rateProgress(sh.id)}>
-                    neu einschätzen
+                    {t().reRate}
                   </button>
                 </div>
               </div>
@@ -112,8 +113,8 @@ export default function Home({
         <article className="island-wrap">
           <button className="island-sheet new" onClick={onNew}>
             <span className="plus">+</span>
-            <span className="lang-name">Neue Sprache lernen</span>
-            <span className="sheet-meta">Kurzes Interview · 200 persönliche Sätze</span>
+            <span className="lang-name">{t().newLanguage}</span>
+            <span className="sheet-meta">{t().newLanguageSub}</span>
           </button>
         </article>
       </main>

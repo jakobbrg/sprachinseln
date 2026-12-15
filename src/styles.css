@@ -310,3 +310,9 @@ pre { background: var(--fill); border: 1px solid var(--line); padding: 0.8rem 1r
   .table-wrap { padding: 1rem; }
   .sentences .target { font-size: 1.25rem; }
 }
+.apply-voice { margin-top: 0.5rem; font-weight: 700; white-space: normal; text-align: left; }
+.menu > label .status { font-weight: 400; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; gap: 2px; }
+.seg button { border: 0; background: none; border-radius: 999px; padding: 0.3rem 0.9rem; cursor: pointer; font-size: 0.9rem; color: var(--ink-soft); }
+.seg button.on { background: var(--invert); color: var(--on-invert); }
+.welcome-lang { position: fixed; top: 1.2rem; right: 1.4rem; }

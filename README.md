@@ -14,6 +14,7 @@ Sprachinseln ist eine Open-Source-Lern-App für den Computer. Statt mit „Der A
 - **„Neue Sätze hinzufügen“** – kurzes Folge-Interview, neue Sätze landen als „Abschnitt 2, 3 …“ unten in der Tabelle.
 - **Sprachlehrer-Sprechblase** – frei verschiebbar; klick drauf und frag nach Grammatik, Vokabeln, Aussprache. Das „?“ in jeder Zeile erklärt den Satz Wort für Wort.
 - **Mehrere Sprachen parallel**, jede als eigene „Insel“ auf der Startseite – mit einer Anzeige von 0–100 %, wie gut du schon bist (von deiner KI eingeschätzt).
+- **Oberfläche auf Deutsch oder Englisch** – umschaltbar beim Start und in den Einstellungen.
 - **Alles lokal.** Keine Server, kein Konto, keine Telemetrie.
 
 ## KI anbinden
