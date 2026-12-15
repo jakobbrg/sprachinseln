@@ -69,10 +69,10 @@ export function bestTtsModel(all: string[]): string {
   return gpt[0] ?? (all.includes("tts-1-hd") ? "tts-1-hd" : all.includes("tts-1") ? "tts-1" : "gpt-4o-mini-tts");
 }
 
-/** Beste Spracherkennung: gpt-4o-transcribe vor der Mini-Version vor whisper-1 */
+/** Beste Spracherkennung für fertige Aufnahmen: gpt-transcribe (aktuell), ältere nur als Ersatz */
 export function bestSttModel(all: string[]): string {
-  for (const m of ["gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"]) if (all.includes(m)) return m;
-  return "gpt-4o-transcribe";
+  for (const m of ["gpt-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"]) if (all.includes(m)) return m;
+  return "gpt-transcribe";
 }
 
 /** Falls der Schlüssel die Modellliste nicht lesen darf: diese Modelle der Reihe nach direkt ausprobieren */
@@ -106,7 +106,7 @@ export async function openaiModels(key: string): Promise<{ chat: string[]; tts: 
       /* egal */
     }
     // Eingeschränkter Schlüssel: Modellliste gesperrt, Schreiben aber evtl. erlaubt
-    if (isScopeError(res.status, msg)) return { chat: await probeChatModel(key), tts: "gpt-4o-mini-tts", stt: "gpt-4o-transcribe" };
+    if (isScopeError(res.status, msg)) return { chat: await probeChatModel(key), tts: "gpt-4o-mini-tts", stt: "gpt-transcribe" };
     throw err;
   }
   const all: string[] = ((await res.json()).data ?? []).map((m: { id: string }) => m.id);

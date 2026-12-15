@@ -385,3 +385,7 @@ pre { background: var(--fill); border: 1px solid var(--line); padding: 0.8rem 1r
   .progress.full, .level-up { margin: 0 1rem 1rem; }
   .stats { grid-template-columns: repeat(2, 1fr); }
 }
+.chat-input textarea.live { border-color: var(--ink); }
+.mic-btn { transition: box-shadow 0.08s linear; }
+.mic-btn.rec { animation: none; }
+.mic-dots { letter-spacing: 0.1em; }

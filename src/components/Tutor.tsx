@@ -30,6 +30,10 @@ export default function Tutor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [mic, setMic] = useState<{ msg: string; bad?: boolean }>({ msg: "" });
+  // Text, der vor dem Sprechen schon im Feld stand
+  const baseRef = useRef("");
+  const inputRef = useRef("");
+  inputRef.current = input;
   const [pos, setPos] = useState(() => data.settings.bubblePos ?? { x: window.innerWidth - SIZE - 28, y: window.innerHeight - SIZE - 28 });
   const drag = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -176,8 +180,12 @@ export default function Tutor({
               <MicButton
                 settings={data.settings}
                 disabled={busy}
+                onState={(st) => {
+                  if (st === "recording") baseRef.current = inputRef.current;
+                }}
                 onStatus={(msg, bad) => setMic({ msg, bad })}
-                onText={(text) => setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))}
+                onLive={(text) => setInput(baseRef.current.trim() ? `${baseRef.current.trim()} ${text}` : text)}
+                onText={(text) => setInput(baseRef.current.trim() ? `${baseRef.current.trim()} ${text}` : text)}
               />
             )}
             <button className="btn" onClick={() => send(input)} disabled={busy || !input.trim()}>

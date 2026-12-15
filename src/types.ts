@@ -108,7 +108,7 @@ export const defaultSettings: Settings = {
   tts: "openai",
   openaiVoice: "coral",
   openaiTtsModel: "gpt-4o-mini-tts",
-  openaiSttModel: "gpt-4o-transcribe",
+  openaiSttModel: "gpt-transcribe",
   voiceInterview: true,
 };
 
