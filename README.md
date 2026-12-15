@@ -48,12 +48,37 @@ npm run dev            # nur Web-Version im Browser (http://localhost:1420, API-
 ## Fertige App weitergeben (Mac)
 
 ```bash
+export TAURI_SIGNING_PRIVATE_KEY=~/.tauri/sprachinseln.key TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 npm run tauri build -- --target universal-apple-darwin --bundles app
-codesign --force --deep -s - src-tauri/target/universal-apple-darwin/release/bundle/macos/Sprachinseln.app
 ditto -c -k --keepParent src-tauri/target/universal-apple-darwin/release/bundle/macos/Sprachinseln.app release/Sprachinseln-Mac.zip
 ```
 
 Die ZIP läuft auf Intel- und Apple-Silicon-Macs. Weil die App nicht bei Apple beglaubigt ist, muss sie beim ersten Start einmal freigegeben werden: Rechtsklick auf die App → **Öffnen**, oder unter *Systemeinstellungen → Datenschutz & Sicherheit → Dennoch öffnen*. Jede Person trägt beim ersten Start ihren **eigenen** OpenAI API-Schlüssel ein.
+
+Die Ad-hoc-Signatur (`codesign -s -`) übernimmt der Build selbst (`bundle.macOS.signingIdentity: "-"`).
+
+## Updates veröffentlichen
+
+Ab Version 0.2.0 prüft die App beim Start, ob es eine neue Version gibt, und bietet sie in einem Hinweis unten an („Installieren & neu starten“). Die Lerndaten bleiben dabei erhalten, weil sie nicht in der App liegen (siehe unten). Wer noch 0.1.0 hat, muss einmal von Hand auf eine Version mit Updater wechseln.
+
+**Einmalig einrichten**
+
+1. Die Update-Adresse steht in `src-tauri/tauri.conf.json` unter `plugins.updater.endpoints` (GitHub Releases von `jakobbrg/sprachinseln`). Sie ist in jede verteilte App eingebaut; nicht mehr ändern.
+2. Unter *Settings → Secrets and variables → Actions* zwei Secrets anlegen:
+   - `TAURI_SIGNING_PRIVATE_KEY`: Inhalt von `~/.tauri/sprachinseln.key`
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: leer
+3. `~/.tauri/sprachinseln.key` sicher aufbewahren (z. B. im Passwortmanager). Ohne diesen Schlüssel nehmen bestehende Installationen keine Updates mehr an. Er gehört nie ins Repo.
+
+**Jedes Update**
+
+1. Versionsnummer in `src-tauri/tauri.conf.json` erhöhen (z. B. `0.2.0` → `0.2.1`).
+2. Committen, Tag setzen, pushen:
+   ```bash
+   git tag v0.2.1 && git push && git push --tags
+   ```
+3. Die GitHub Action `Release` baut Mac (universal) und Windows, signiert die Update-Pakete und legt einen Release mit `latest.json` an. Beim nächsten Start sehen alle Nutzer den Update-Hinweis.
+
+Der `identifier` (`org.sprachinseln.app`) darf sich nie ändern, sonst findet die neue Version die alten Daten nicht. Neue Felder in `data.json` sind unproblematisch (fehlende Werte werden beim Laden ergänzt); beim Umbenennen bestehender Felder braucht es eine Migration.
 
 ## Wo liegen meine Daten?
 

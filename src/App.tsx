@@ -11,6 +11,7 @@ import SheetView from "./components/SheetView";
 import Interview, { type InterviewMode } from "./components/Interview";
 import SettingsPanel from "./components/SettingsPanel";
 import Welcome from "./components/Welcome";
+import UpdateBanner from "./components/UpdateBanner";
 
 export interface AudioProgress {
   done: number;
@@ -200,6 +201,12 @@ export default function App() {
         />
       )}
       {settingsOpen && <SettingsPanel data={data} update={update} onClose={() => setSettingsOpen(false)} />}
+      <UpdateBanner
+        beforeInstall={async () => {
+          // Noch nicht gespeicherte Änderungen (Entprellung) vor dem Neustart sichern
+          if (dataRef.current) await saveData(dataRef.current);
+        }}
+      />
     </>
   );
 }

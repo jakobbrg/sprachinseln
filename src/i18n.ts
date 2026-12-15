@@ -184,6 +184,12 @@ const de = {
   ask: "Fragen",
   tutorBubble: "Sprachlehrer fragen (verschiebbar)",
   tutorOpen: "Sprachlehrer öffnen",
+  updateAvailable: (v: string) => `Neue Version ${v} verfügbar. Deine Sätze bleiben erhalten.`,
+  updateInstall: "Installieren & neu starten",
+  updateLater: "Später",
+  updateLoading: "Update wird geladen …",
+  updateFailed: "Update fehlgeschlagen:",
+  updateRetry: "Nochmal versuchen",
 };
 
 type Dict = typeof de;
@@ -353,6 +359,12 @@ const en: Dict = {
   ask: "Ask",
   tutorBubble: "Ask the tutor (drag to move)",
   tutorOpen: "Open tutor",
+  updateAvailable: (v: string) => `Version ${v} is available. Your sentences are kept.`,
+  updateInstall: "Install & restart",
+  updateLater: "Later",
+  updateLoading: "Downloading update …",
+  updateFailed: "Update failed:",
+  updateRetry: "Try again",
 };
 
 const dicts: Record<UiLang, Dict> = { de, en };

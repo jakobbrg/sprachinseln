@@ -332,3 +332,12 @@ pre { background: var(--fill); border: 1px solid var(--line); padding: 0.8rem 1r
 .seg button { border: 0; background: none; border-radius: 999px; padding: 0.3rem 0.9rem; cursor: pointer; font-size: 0.9rem; color: var(--ink-soft); }
 .seg button.on { background: var(--invert); color: var(--on-invert); }
 .welcome-lang { position: fixed; top: 1.2rem; right: 1.4rem; }
+
+/* Update-Hinweis (Tauri-Updater) */
+.update-banner {
+  position: fixed; z-index: 60; left: 50%; bottom: 1.2rem; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap; max-width: calc(100vw - 2rem);
+  padding: 0.6rem 0.7rem 0.6rem 1.1rem; background: var(--paper); color: var(--ink);
+  border: 1px solid var(--ink); border-radius: var(--radius); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
+}
+.update-banner .btn { padding: 0.45rem 0.9rem; }
