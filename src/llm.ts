@@ -19,22 +19,40 @@ export const PROVIDERS: { id: Settings["provider"]; title: string; sub: string; 
 
 const OPENAI = "https://api.openai.com/v1";
 
+/**
+ * Schlüssel säubern: Beim Kopieren landen oft Zeilenumbrüche, Leerzeichen, Anführungszeichen,
+ * unsichtbare Zeichen oder ein Präfix wie „OPENAI_API_KEY=“ bzw. „Bearer “ mit im Feld.
+ */
+export function cleanKey(raw: string): string {
+  let k = raw.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\s"'`„“”‘’]/g, "");
+  const i = k.indexOf("sk-");
+  if (i > 0) k = k.slice(i);
+  return k;
+}
+
+const authHeader = (key: string) => ({ Authorization: `Bearer ${cleanKey(key)}` });
+
+/** Fehler, weil der Schlüssel gültig ist, aber eingeschränkte Rechte hat */
+const isScopeError = (status: number, msg: string) =>
+  (status === 401 || status === 403) && /scope|permission|insufficient|not allowed|restricted/i.test(msg);
+
 /** Verständliche Fehlermeldung für typische OpenAI-Antworten */
 export async function openaiError(res: Response): Promise<Error> {
   let msg = "";
+  let code = "";
   try {
-    msg = (await res.json())?.error?.message ?? "";
+    const err = (await res.json())?.error;
+    msg = err?.message ?? "";
+    code = err?.code ?? "";
   } catch {
     /* kein JSON */
   }
-  if (res.status === 401) return new Error(t().errKey);
-  if (res.status === 429)
-    return new Error(
-      /quota|billing|credit/i.test(msg) ? t().errQuota : t().errRate,
-    );
-  if (res.status === 404 && /model/i.test(msg))
-    return new Error(`${t().errModel} (${msg})`);
-  return new Error(msg || `OpenAI-Fehler ${res.status}`);
+  if (isScopeError(res.status, msg)) return new Error(`${t().errScope}\n(OpenAI: ${msg})`);
+  if (res.status === 401 && (code === "invalid_api_key" || /incorrect api key/i.test(msg))) return new Error(t().errKey);
+  if (res.status === 429) return new Error(/quota|billing|credit/i.test(msg) ? t().errQuota : t().errRate);
+  if (res.status === 404 && /model/i.test(msg)) return new Error(`${t().errModel} (${msg})`);
+  // Alles andere wörtlich anzeigen, damit man die Ursache sieht
+  return new Error(`OpenAI ${res.status}: ${msg || res.statusText}`);
 }
 
 /** Modelle, die sich zum Schreiben eignen, in Reihenfolge der Empfehlung */
@@ -51,10 +69,46 @@ export function bestTtsModel(all: string[]): string {
   return gpt[0] ?? (all.includes("tts-1-hd") ? "tts-1-hd" : all.includes("tts-1") ? "tts-1" : "gpt-4o-mini-tts");
 }
 
+/** Beste Spracherkennung: gpt-4o-transcribe vor der Mini-Version vor whisper-1 */
+export function bestSttModel(all: string[]): string {
+  for (const m of ["gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"]) if (all.includes(m)) return m;
+  return "gpt-4o-transcribe";
+}
+
+/** Falls der Schlüssel die Modellliste nicht lesen darf: diese Modelle der Reihe nach direkt ausprobieren */
+const FALLBACK_MODELS = ["gpt-5.2", "gpt-5.1", "gpt-5", "gpt-5-mini", "gpt-4.1", "gpt-4o", "gpt-4o-mini"];
+
+async function probeChatModel(key: string): Promise<string[]> {
+  for (let i = 0; i < FALLBACK_MODELS.length; i++) {
+    const res = await fetch(`${OPENAI}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeader(key) },
+      body: JSON.stringify({ model: FALLBACK_MODELS[i], messages: [{ role: "user", content: "Hi" }], max_completion_tokens: 16 }),
+    });
+    if (res.ok) return FALLBACK_MODELS.slice(i);
+    const err = await openaiError(res.clone());
+    // Modell nicht verfügbar → nächstes probieren; alles andere ist ein echter Fehler
+    if (res.status === 404 || (res.status === 400 && /model/i.test(err.message))) continue;
+    throw err;
+  }
+  throw new Error(t().errModel);
+}
+
 /** Prüft den Schlüssel und liefert die nutzbaren Modelle (beste zuerst) plus das beste Sprachmodell. */
-export async function openaiModels(key: string): Promise<{ chat: string[]; tts: string }> {
-  const res = await fetch(`${OPENAI}/models`, { headers: { Authorization: `Bearer ${key.trim()}` } });
-  if (!res.ok) throw await openaiError(res);
+export async function openaiModels(key: string): Promise<{ chat: string[]; tts: string; stt: string }> {
+  const res = await fetch(`${OPENAI}/models`, { headers: authHeader(key) });
+  if (!res.ok) {
+    const err = await openaiError(res.clone());
+    let msg = "";
+    try {
+      msg = (await res.json())?.error?.message ?? "";
+    } catch {
+      /* egal */
+    }
+    // Eingeschränkter Schlüssel: Modellliste gesperrt, Schreiben aber evtl. erlaubt
+    if (isScopeError(res.status, msg)) return { chat: await probeChatModel(key), tts: "gpt-4o-mini-tts", stt: "gpt-4o-transcribe" };
+    throw err;
+  }
   const all: string[] = ((await res.json()).data ?? []).map((m: { id: string }) => m.id);
   const ids = all.filter(isChatModel);
   const rank = (id: string) => {
@@ -63,7 +117,7 @@ export async function openaiModels(key: string): Promise<{ chat: string[]; tts: 
   };
   // Innerhalb gleicher Stufe die neueste Version zuerst (z. B. gpt-5.2 vor gpt-5.1)
   const chat = ids.sort((a, b) => rank(a) - rank(b) || b.localeCompare(a, "en", { numeric: true }));
-  return { chat, tts: bestTtsModel(all) };
+  return { chat, tts: bestTtsModel(all), stt: bestSttModel(all) };
 }
 
 /** Gesprächsverlauf als Text für CLIs, die nur einen einzelnen Prompt annehmen */
@@ -72,6 +126,8 @@ function transcript(messages: ChatMsg[]): string {
   const lines = messages.map((m) => `${m.role === "user" ? "LERNENDE PERSON" : "DU"}: ${m.content}`);
   return `Bisheriger Gesprächsverlauf:\n\n${lines.join("\n\n")}\n\nSchreibe jetzt deine nächste Nachricht (nur den Text, ohne „DU:“).`;
 }
+
+export { authHeader };
 
 export async function complete(s: Settings, system: string, messages: ChatMsg[]): Promise<string> {
   switch (s.provider) {
@@ -114,7 +170,7 @@ async function openai(s: Settings, system: string, messages: ChatMsg[]): Promise
   if (!s.openaiKey) throw new Error(t().errNoKey);
   const res = await fetch(`${OPENAI}/chat/completions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.openaiKey.trim()}` },
+    headers: { "Content-Type": "application/json", ...authHeader(s.openaiKey) },
     body: JSON.stringify({
       model: s.openaiModel || "gpt-5",
       messages: [{ role: "system", content: system }, ...messages],

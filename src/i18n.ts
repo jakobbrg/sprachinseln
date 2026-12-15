@@ -48,6 +48,8 @@ const de = {
   model: "Modell",
   recommended: "(empfohlen)",
   errKey: "Der OpenAI API-Schlüssel ist ungültig. Bitte prüfe ihn in den Einstellungen.",
+  errScope:
+    "Der Schlüssel ist gültig, hat aber eingeschränkte Rechte. Öffne platform.openai.com → API keys, bearbeite den Schlüssel und stelle „Permissions“ auf „All“ (oder erlaube mindestens Models: Read und Model capabilities: Write).",
   errQuota: "Dein OpenAI-Konto hat kein Guthaben mehr. Lade unter platform.openai.com → Billing Guthaben auf.",
   errRate: "OpenAI meldet zu viele Anfragen gleichzeitig. Bitte kurz warten und erneut versuchen.",
   errModel: "Das Modell ist für deinen Schlüssel nicht verfügbar. Wähle in den Einstellungen ein anderes.",
@@ -157,6 +159,18 @@ const de = {
   noVoice: (l: string) =>
     `Auf diesem Mac ist keine Stimme für ${l} installiert. Lade sie unter Systemeinstellungen → Bedienungshilfen → Gesprochene Inhalte → Systemstimme → Stimmen verwalten, oder wähle in den Einstellungen die OpenAI-Stimmen.`,
 
+  // Sprechen
+  micStart: "Antwort sprechen",
+  micStop: "Aufnahme beenden und senden",
+  micListening: "Ich höre zu … zum Beenden nochmal auf das Mikrofon klicken.",
+  micTranscribing: "Wandle Sprache in Text um …",
+  micDenied: "Kein Zugriff aufs Mikrofon. Bitte in den Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon erlauben.",
+  micUnsupported: "Dieses Fenster kann nicht aufs Mikrofon zugreifen.",
+  micFailed: "Die Sprache konnte nicht erkannt werden. Bitte nochmal versuchen.",
+  micEmpty: "Ich habe nichts verstanden – bitte nochmal sprechen.",
+  micNeedsKey: "Zum Sprechen wird ein OpenAI API-Schlüssel gebraucht (Einstellungen).",
+  voiceMode: "Sprechmodus: Fragen vorlesen, gesprochene Antworten direkt senden",
+  replay: "Nochmal vorlesen",
   // Sprachlehrer
   tutorTitle: "Dein Sprachlehrer",
   tutorSub: (l: string) => `${l} · Grammatik, Wörter, Aussprache`,
@@ -210,6 +224,8 @@ const en: Dict = {
   model: "Model",
   recommended: "(recommended)",
   errKey: "The OpenAI API key is invalid. Please check it in the settings.",
+  errScope:
+    "The key is valid but has restricted permissions. Open platform.openai.com → API keys, edit the key and set “Permissions” to “All” (or at least allow Models: Read and Model capabilities: Write).",
   errQuota: "Your OpenAI account has no credit left. Add credit at platform.openai.com → Billing.",
   errRate: "OpenAI reports too many requests at once. Please wait a moment and try again.",
   errModel: "This model is not available for your key. Please pick another one in the settings.",
@@ -314,6 +330,17 @@ const en: Dict = {
   noVoice: (l: string) =>
     `No voice for ${l} is installed on this Mac. Download one in System Settings → Accessibility → Spoken Content → System Voice → Manage Voices, or choose the OpenAI voices in the settings.`,
 
+  micStart: "Speak your answer",
+  micStop: "Stop recording and send",
+  micListening: "Listening … click the microphone again when you are done.",
+  micTranscribing: "Turning speech into text …",
+  micDenied: "No access to the microphone. Please allow it in System Settings → Privacy & Security → Microphone.",
+  micUnsupported: "This window cannot access the microphone.",
+  micFailed: "Your speech could not be recognised. Please try again.",
+  micEmpty: "I didn't catch that – please speak again.",
+  micNeedsKey: "Talking needs an OpenAI API key (settings).",
+  voiceMode: "Voice mode: read questions aloud, send spoken answers right away",
+  replay: "Read aloud again",
   tutorTitle: "Your tutor",
   tutorSub: (l: string) => `${l} · grammar, words, pronunciation`,
   clear: "clear",

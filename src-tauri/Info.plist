@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Sprachinseln uses the microphone so you can speak your answers in the interview and to the tutor. / Sprachinseln nutzt das Mikrofon, damit du im Interview und beim Sprachlehrer sprechen kannst.</string>
+</dict>
+</plist>

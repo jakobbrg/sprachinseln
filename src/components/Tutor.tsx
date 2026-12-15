@@ -5,6 +5,8 @@ import { complete } from "../llm";
 import { tutorSystem } from "../prompts";
 import Markdown from "./Markdown";
 import { t } from "../i18n";
+import { canTalk } from "../speech";
+import MicButton from "./MicButton";
 import { langLabel } from "../languages";
 
 const SIZE = 64;
@@ -27,6 +29,7 @@ export default function Tutor({
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [mic, setMic] = useState<{ msg: string; bad?: boolean }>({ msg: "" });
   const [pos, setPos] = useState(() => data.settings.bubblePos ?? { x: window.innerWidth - SIZE - 28, y: window.innerHeight - SIZE - 28 });
   const drag = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -169,10 +172,19 @@ export default function Tutor({
                 }
               }}
             />
+            {canTalk(data.settings) && (
+              <MicButton
+                settings={data.settings}
+                disabled={busy}
+                onStatus={(msg, bad) => setMic({ msg, bad })}
+                onText={(text) => setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))}
+              />
+            )}
             <button className="btn" onClick={() => send(input)} disabled={busy || !input.trim()}>
               {t().ask}
             </button>
           </div>
+          {mic.msg && <div className={`mic-hint ${mic.bad ? "bad" : ""}`}>{mic.msg}</div>}
         </section>
       )}
       <button

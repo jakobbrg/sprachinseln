@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Settings } from "../types";
-import { openaiModels } from "../llm";
+import { openaiModels, cleanKey } from "../llm";
 import { t } from "../i18n";
 
 /** Eingabe für den OpenAI API-Schlüssel mit Prüfung und Modellauswahl */
@@ -18,14 +18,14 @@ export default function OpenAIKey({
   const [state, setState] = useState<{ busy: boolean; ok?: boolean; msg?: string }>({ busy: false });
 
   const check = async (key = value.openaiKey) => {
-    if (!key.trim()) return;
+    if (!cleanKey(key)) return;
     setState({ busy: true });
     try {
-      const { chat: list, tts } = await openaiModels(key);
+      const { chat: list, tts, stt } = await openaiModels(key);
       setModels(list);
       // Gewähltes Modell behalten, sonst das empfohlene nehmen
       const model = list.includes(value.openaiModel) ? value.openaiModel : (list[0] ?? value.openaiModel);
-      onChange({ ...value, openaiKey: key.trim(), openaiModel: model, openaiTtsModel: tts });
+      onChange({ ...value, openaiKey: cleanKey(key), openaiModel: model, openaiTtsModel: tts, openaiSttModel: stt });
       setState({ busy: false, ok: true, msg: "ok" });
       onStatus?.(true);
     } catch (e) {

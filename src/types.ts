@@ -24,6 +24,10 @@ export interface Settings {
   openaiVoice: string;
   /** OpenAI-Sprachmodell (gpt-…-tts versteht Akzent-Anweisungen) */
   openaiTtsModel: string;
+  /** OpenAI-Spracherkennung fürs Sprechen mit der KI */
+  openaiSttModel: string;
+  /** Im Interview Fragen vorlesen und Antworten per Sprache direkt senden */
+  voiceInterview: boolean;
   bubblePos?: { x: number; y: number };
 }
 
@@ -96,6 +100,8 @@ export const defaultSettings: Settings = {
   tts: "openai",
   openaiVoice: "coral",
   openaiTtsModel: "gpt-4o-mini-tts",
+  openaiSttModel: "gpt-4o-transcribe",
+  voiceInterview: true,
 };
 
 export const emptyData = (): AppData => ({

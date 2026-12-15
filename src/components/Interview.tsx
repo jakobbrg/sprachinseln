@@ -13,6 +13,8 @@ import {
 } from "../prompts";
 import { LANGUAGES, LEVELS, langByCode, langLabel, levelLabel } from "../languages";
 import { t, getUiLang } from "../i18n";
+import { canTalk, speakText, stopSpeaking } from "../speech";
+import MicButton from "./MicButton";
 
 export type InterviewMode = { kind: "language" } | { kind: "section"; sheetId: string };
 
@@ -69,6 +71,21 @@ export default function Interview({
     if (!busy) inputRef.current?.focus();
   }, [messages, busy]);
 
+  // ---- Sprechen
+  const talk = canTalk(s);
+  const [voice, setVoice] = useState(s.voiceInterview && talk);
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
+  const [mic, setMic] = useState<{ msg: string; bad?: boolean }>({ msg: "" });
+  useEffect(() => () => stopSpeaking(), []);
+  const readAloud = (text: string) =>
+    speakText(s, text, s.nativeCode, s.nativeLanguage).catch((e) => setMic({ msg: String(e).replace(/^Error: /, ""), bad: true }));
+  const toggleVoice = (on: boolean) => {
+    setVoice(on);
+    if (!on) stopSpeaking();
+    update((d) => ({ ...d, settings: { ...d.settings, voiceInterview: on } }));
+  };
+
   const ask = async (history: ChatMsg[]) => {
     setBusy(true);
     setError("");
@@ -79,6 +96,7 @@ export default function Interview({
         setFinished(true);
       }
       setMessages([...history, { role: "assistant", content: reply }]);
+      if (voiceRef.current) readAloud(reply);
     } catch (e) {
       setError(String(e).replace(/^Error: /, ""));
     } finally {
@@ -91,9 +109,10 @@ export default function Interview({
     ask([]);
   };
 
-  const send = () => {
-    const text = input.trim();
+  const send = (spoken?: string) => {
+    const text = (spoken ?? input).trim();
     if (!text || busy) return;
+    stopSpeaking();
     const next = [...messages, { role: "user" as const, content: text }];
     setMessages(next);
     setInput("");
@@ -103,6 +122,7 @@ export default function Interview({
   const answers = messages.filter((m) => m.role === "user").length;
 
   const generate = async () => {
+    stopSpeaking();
     setPhase("generating");
     setError("");
     const parts = Math.ceil(count / BATCH);
@@ -267,6 +287,11 @@ export default function Interview({
               {messages.map((m, i) => (
                 <div key={i} className={`bubble ${m.role}`}>
                   {m.content}
+                  {talk && m.role === "assistant" && (
+                    <button className="replay" onClick={() => readAloud(m.content)} title={t().replay} aria-label={t().replay}>
+                      ▶
+                    </button>
+                  )}
                 </div>
               ))}
               {busy && <div className="bubble assistant typing">…</div>}
@@ -294,12 +319,30 @@ export default function Interview({
                 }}
                 disabled={busy}
               />
-              <button className="btn" onClick={send} disabled={busy || !input.trim()}>
+              {talk && (
+                <MicButton
+                  settings={s}
+                  lang={s.nativeCode}
+                  disabled={busy}
+                  onStatus={(msg, bad) => setMic({ msg, bad })}
+                  onText={(text) => (voiceRef.current ? send(text) : setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text)))}
+                />
+              )}
+              <button className="btn" onClick={() => send()} disabled={busy || !input.trim()}>
                 {t().send}
               </button>
             </div>
+            <div className={`mic-hint ${mic.bad ? "bad" : ""}`}>{talk ? mic.msg : t().micNeedsKey}</div>
             <div className="chat-finish">
-              <span className="hint">{finished ? t().knowsEnough : t().answersSoFar(answers)}</span>
+              <div>
+                <span className="hint">{finished ? t().knowsEnough : t().answersSoFar(answers)}</span>
+                {talk && (
+                  <label className="voice-toggle">
+                    <input type="checkbox" checked={voice} onChange={(e) => toggleVoice(e.target.checked)} />
+                    {t().voiceMode}
+                  </label>
+                )}
+              </div>
               <button className={`btn ${finished ? "pulse" : "ghost"}`} disabled={busy || answers < 3} onClick={generate}>
                 {t().createN(count)}
               </button>

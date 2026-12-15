@@ -8,7 +8,7 @@ import type { Sentence, Settings, Sheet, TtsEngine } from "./types";
 import { audioUrl, isTauri, storeAudio, systemSay, systemVoices, type SystemVoice } from "./platform";
 import { langByCode, langLabel } from "./languages";
 import { t } from "./i18n";
-import { openaiError } from "./llm";
+import { openaiError, authHeader } from "./llm";
 
 let os = "browser";
 export const setOs = (name: string) => (os = name);
@@ -53,11 +53,11 @@ export function accentInstructions(langCode: string, fallbackName: string): stri
   ].join("\n");
 }
 
-async function openaiSpeech(s: Settings, langCode: string, langName: string, text: string, voice?: string): Promise<ArrayBuffer> {
+export async function openaiSpeech(s: Settings, langCode: string, langName: string, text: string, voice?: string): Promise<ArrayBuffer> {
   const model = s.openaiTtsModel || "gpt-4o-mini-tts";
   const res = await fetch("https://api.openai.com/v1/audio/speech", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.openaiKey.trim()}` },
+    headers: { "Content-Type": "application/json", ...authHeader(s.openaiKey) },
     body: JSON.stringify({
       model,
       voice: voice || s.openaiVoice || "coral",
