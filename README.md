@@ -7,7 +7,7 @@
 ### Mac
 
 1. Go to the **[latest release](https://github.com/jakobbrg/sprachinseln/releases/latest)** and download **`Sprachinseln-Mac.zip`** (works on Intel and Apple Silicon).
-2. Double-click the ZIP to unpack it, then drag **Sprachinseln** into your **Applications** folder.
+2. Double-click the ZIP to unpack it, then drag **Sprachinseln** into your **Applications** folder. Don't run it from Downloads: there, automatic updates can't install.
 3. Open the app.
 
 **“Apple could not verify Sprachinseln …” or “unidentified developer”?**
@@ -24,6 +24,8 @@ Still not working, or macOS says the app is “damaged”? Open the **Terminal**
 ```bash
 xattr -dr com.apple.quarantine /Applications/Sprachinseln.app
 ```
+
+If Terminal says “No such file”, the app is not in Applications yet. Move it there first (step 2) and run the line again.
 
 ### Windows
 
