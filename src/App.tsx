@@ -6,6 +6,7 @@ import { generateAudio, setOs, effectiveEngine } from "./audio";
 import { complete, extractJson } from "./llm";
 import { scorePrompt, scoreSystem } from "./prompts";
 import { setUiLang, t } from "./i18n";
+import { computeProgress } from "./progress";
 import Home from "./components/Home";
 import SheetView from "./components/SheetView";
 import Interview, { type InterviewMode } from "./components/Interview";
@@ -108,8 +109,9 @@ export default function App() {
         const answer = await complete(d.settings, scoreSystem(d.settings.nativeLanguage), [
           { role: "user", content: scorePrompt(sheet, userMsgs) },
         ]);
-        const json = extractJson<{ score: number; comment: string }>(answer);
-        const value = Math.max(0, Math.min(100, Math.round(Number(json.score) || 0)));
+        const json = extractJson<{ comment: string }>(answer);
+        // Die Zahl kommt nicht von der KI, sondern aus den eigenen Bewertungen
+        const value = computeProgress(sheet).percent;
         update((x) =>
           mapSheet(x, sheetId, (sh) => ({
             ...sh,

@@ -8,6 +8,8 @@ import { langByCode, langLabel } from "../languages";
 import { t, sectionLabel } from "../i18n";
 import type { AudioProgress } from "../App";
 import Tutor from "./Tutor";
+import ProgressPanel, { LevelUp } from "./ProgressPanel";
+import { computeProgress, withHistory } from "../progress";
 
 const RATES = [0.5, 0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5];
 const PAUSES = [0, 1, 2, 3, 5, 8];
@@ -125,7 +127,16 @@ export default function SheetView({
   };
 
   const setRating = (s: Sentence, r: Rating) =>
-    update((d) => mapSentence(d, sheet.id, s.id, (x) => ({ ...x, rating: x.rating === r ? 0 : r })));
+    update((d) =>
+      mapSheet(
+        mapSentence(d, sheet.id, s.id, (x) => ({ ...x, rating: x.rating === r ? 0 : r })),
+        sheet.id,
+        withHistory,
+      ),
+    );
+
+  const progress = computeProgress(sheet);
+  const dismissLevelUp = () => update((d) => mapSheet(d, sheet.id, (sh) => ({ ...sh, stageSeen: progress.current })));
 
   const regenerateAudio = async (change?: { voice?: string; openaiVoice?: string }) => {
     stopPlayback();
@@ -196,12 +207,8 @@ export default function SheetView({
           <h1>{lang?.endonym ?? sheet.language}</h1>
           <span>
             {langName} · {all.length} {tr.sentences} · <i className="dot g" /> {counts[3]} <i className="dot y" /> {counts[2]} <i className="dot r" /> {counts[1]}
-            {sheet.score && (
-              <>
-                {" "}
-                · <b>{sheet.score.value} %</b>
-              </>
-            )}
+            {" "}
+            · <b>{progress.percent} %</b>
           </span>
         </div>
         <div className="sheet-actions">
@@ -256,6 +263,16 @@ export default function SheetView({
           </div>
         </div>
       </header>
+
+      <LevelUp
+        sheet={sheet}
+        onGo={() => {
+          dismissLevelUp();
+          onAddSection();
+        }}
+        onDismiss={dismissLevelUp}
+      />
+      <ProgressPanel sheet={sheet} full coaching={scoring} onCoach={rateProgress} />
 
       <div className="playbar">
         <button className={`play-main ${runningScope ? "on" : ""}`} onClick={() => playAll(scope)}>

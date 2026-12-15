@@ -3,6 +3,7 @@ import { allSentences } from "../store";
 import { langByCode, langLabel } from "../languages";
 import { t } from "../i18n";
 import Logo from "./Logo";
+import ProgressPanel from "./ProgressPanel";
 
 /** Ruhige Linienzeichnung einer Insel, je Sprache leicht anders platziert */
 function IslandArt({ seed }: { seed: string }) {
@@ -71,7 +72,6 @@ export default function Home({
           const counts = [0, 0, 0, 0];
           all.forEach((s) => counts[s.rating]++);
           const pct = (n: number) => (all.length ? (n / all.length) * 100 : 0);
-          const score = sh.score?.value ?? 0;
           return (
             <article key={sh.id} className="island-wrap">
               <button className="island-sheet" onClick={() => onOpen(sh.id)}>
@@ -87,25 +87,7 @@ export default function Home({
                   <i className="r" style={{ width: `${pct(counts[1])}%` }} />
                 </span>
               </button>
-              <div className="skill">
-                <div className="skill-head">
-                  <span>{t().howGood}</span>
-                  <strong>{sh.score ? `${score} %` : "–"}</strong>
-                </div>
-                <div className="skill-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={score}>
-                  <div style={{ width: `${score}%` }} />
-                </div>
-                <div className="skill-foot">
-                  <span className="skill-comment">
-                    {scoring[sh.id]
-                      ? t().rating
-                      : sh.score?.comment || t().rateHint}
-                  </span>
-                  <button className="link" disabled={scoring[sh.id]} onClick={() => rateProgress(sh.id)}>
-                    {t().reRate}
-                  </button>
-                </div>
-              </div>
+              <ProgressPanel sheet={sh} coaching={scoring[sh.id]} onCoach={() => rateProgress(sh.id)} />
             </article>
           );
         })}

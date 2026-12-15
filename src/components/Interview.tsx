@@ -13,6 +13,7 @@ import {
 } from "../prompts";
 import { LANGUAGES, LEVELS, langByCode, langLabel, levelLabel } from "../languages";
 import { t, getUiLang } from "../i18n";
+import { computeProgress, stageFromLevel, stagesForBatches } from "../progress";
 import { canTalk, speakText, stopSpeaking } from "../speech";
 import MicButton from "./MicButton";
 
@@ -142,6 +143,10 @@ export default function Interview({
 
       const avoid = existing ? allSentences(existing).map((x) => x.target) : [];
       const themes = batchThemes(language, !existing, parts);
+      // Schwierigkeit folgt dem, was die Person wirklich kann: aktuelle Stufe festigen, dann eine darüber
+      const baseStage = existing?.baseStage ?? stageFromLevel(level);
+      const startStage = existing ? computeProgress(existing).current : baseStage;
+      const stages = stagesForBatches(startStage, parts);
       const runBatch = async (i: number): Promise<Sentence[]> => {
         const size = Math.min(BATCH, count - i * BATCH);
         const prompt = sentencesPrompt({
@@ -151,6 +156,7 @@ export default function Interview({
           profile: prof.profile,
           focus: prof.focus,
           theme: themes[i],
+          stage: stages[i],
           count: size,
           avoid,
           nonLatin: !!(lang ?? langByCode(existing?.langCode ?? ""))?.nonLatin,
@@ -169,6 +175,7 @@ export default function Interview({
                 native: x.n.trim(),
                 romanized: x.r?.trim() || undefined,
                 rating: 0 as const,
+                stage: stages[i],
               }));
             done++;
             setProgress({ done, total: parts + 1, label: t().writing(done - 1, parts) });
@@ -211,6 +218,8 @@ export default function Interview({
           createdAt: new Date().toISOString(),
           sections: [section],
           tutor: [],
+          baseStage,
+          stageSeen: baseStage,
         };
         sheetId = sheet.id;
         update((d) => ({ ...d, sheets: [...d.sheets, sheet], profile: prof.profile || d.profile }));

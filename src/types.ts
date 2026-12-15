@@ -40,6 +40,8 @@ export interface Sentence {
   rating: Rating;
   /** Dateiname der Audiodatei (Desktop) bzw. Schlüssel in IndexedDB (Browser) */
   audio?: string;
+  /** Schwierigkeitsstufe 1–8, mit der der Satz erzeugt wurde (siehe progress.ts) */
+  stage?: number;
 }
 
 export interface Section {
@@ -74,6 +76,12 @@ export interface Sheet {
   openaiVoice?: string;
   score?: Score;
   tutor: ChatMsg[];
+  /** Einstiegsstufe aus der Selbsteinschätzung */
+  baseStage?: number;
+  /** Höchste Stufe, deren Freischaltung schon gefeiert wurde */
+  stageSeen?: number;
+  /** Ein Eintrag pro Tag mit Bewertungen: Prozent, grüne Sätze, aktive Wörter, Stufe */
+  history?: { d: string; p: number; g: number; w: number; s: number }[];
 }
 
 export interface AppData {

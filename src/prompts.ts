@@ -1,5 +1,6 @@
 /** Alle Texte, mit denen die KI gesteuert wird – an einer Stelle, damit man sie leicht verbessern kann. */
 import type { Sheet } from "./types";
+import { MAX_STAGE, STAGES, computeProgress } from "./progress";
 
 export const DONE_MARK = "[[FERTIG]]";
 
@@ -57,13 +58,13 @@ Gib dieses JSON zurück:
 }
 
 export function sentencesSystem(language: string, native: string): string {
-  return `Du bist ein hervorragender ${language}-Lehrer und Muttersprachler. Du schreibst Lernsätze für die App „Sprachinseln“: Sätze, die ausschließlich vom Leben einer bestimmten Person handeln, damit sie sofort über sich sprechen kann. Übersetzungen schreibst du in natürlichem ${native}. Antworte nur mit einem JSON-Array, ohne Einleitung und ohne Markdown.`;
+  return `Du bist ein hervorragender ${language}-Lehrer und Muttersprachler. Du schreibst Lernsätze für die App „Sprachinseln“: Sätze, die ausschließlich vom Leben einer bestimmten Person handeln, damit sie sofort über sich sprechen kann. Du arbeitest nicht nach Lehrbuch-Kapiteln: Die Person soll von Anfang an komplett in die echte Sprache eintauchen – so, wie Muttersprachler heute wirklich reden, mit allem, was dazugehört. Grammatik wird nicht der Reihe nach „eingeführt“; sie kommt vor, wann immer echte Sätze sie brauchen. Schwieriger wird es nur über Länge, Tempo und Natürlichkeit der Sätze. Übersetzungen schreibst du in natürlichem ${native}, sinngemäß statt Wort für Wort. Antworte nur mit einem JSON-Array, ohne Einleitung und ohne Markdown.`;
 }
 
 export function batchThemes(language: string, firstSection: boolean, parts: number): string[] {
   if (firstSection) {
     const themes = [
-      "Wer ich bin: Vorstellung, Name, Alter, Herkunft, Wohnort, Familie, Freunde, mein typischer Tag. Beginne mit sehr kurzen, einfachen Sätzen.",
+      "Wer ich bin: Vorstellung, Name, Alter, Herkunft, Wohnort, Familie, Freunde, mein typischer Tag.",
       "Arbeit/Ausbildung, Hobbys, Lieblingsdinge, Essen, was ich mag und nicht mag, Gewohnheiten.",
       "Gespräche führen: Fragen, die ich anderen stelle, Smalltalk, Reaktionen, Meinungen, Gefühle, Nachfragen wie „Kannst du das langsamer sagen?“.",
       `Vergangenheit und Zukunft: Erlebnisse, Reisen, Pläne, Träume und warum ich ${language} lerne.`,
@@ -83,10 +84,13 @@ export function sentencesPrompt(o: {
   profile: string;
   focus: string;
   theme: string;
+  /** Schwierigkeitsstufe 1–8 */
+  stage: number;
   count: number;
   avoid: string[];
   nonLatin: boolean;
 }): string {
+  const st = STAGES[Math.min(MAX_STAGE, Math.max(1, o.stage)) - 1];
   const avoid = o.avoid.length
     ? `\nDiese Sätze gibt es schon – nicht wiederholen, auch nicht leicht abgewandelt:\n${o.avoid.slice(-120).join("\n")}\n`
     : "";
@@ -100,13 +104,16 @@ Fokus dieses Abschnitts:
 ${o.focus}
 
 Thema dieses Teils: ${o.theme}
-Sprachniveau: ${o.level}
+Selbsteinschätzung beim Start: ${o.level}
+
+Schwierigkeit: Stufe ${o.stage} von ${MAX_STAGE} (≈ ${st.cefr}). Die Person beherrscht die Stufen darunter nachweislich.
+${st.prompt}
+Satzlänge: meist ${st.words[0]}–${st.words[1]} Wörter. Innerhalb des Teils langsam ansteigen: die ersten Sätze am unteren Ende, die letzten am oberen Ende${o.stage < MAX_STAGE ? `, die allerletzten dürfen schon leicht in Richtung Stufe ${o.stage + 1} gehen` : ""}.
 
 Schreibe genau ${o.count} Sätze auf ${o.language}.
 - Fast alle in der Ich-Form über die echte Person, mit ihren echten Namen, Orten, Hobbys und Plänen. Dazu passende Fragen an andere und typische Antworten.
-- So, wie Muttersprachler heute wirklich sprechen: natürlich, alltagstauglich, häufiger Wortschatz, umgangssprachlich wo passend.
-- Steigende Schwierigkeit innerhalb des Teils: erst kurze Sätze (3–6 Wörter), später längere (bis ~15 Wörter), passend zum Niveau.
-- Verschiedene Zeitformen und Satzbaumuster, damit Grammatik nebenbei hängen bleibt.
+- Volles Eintauchen statt Lehrbuch: so, wie Muttersprachler heute wirklich sprechen – Umgangssprache, Verkürzungen, Füllwörter und Redewendungen, wo sie natürlich sind. Keine künstlichen Übungssätze.
+- Verschiedene Zeitformen und Satzbaumuster gemischt, damit Grammatik nebenbei hängen bleibt.
 - Keine Nummerierung, keine Anführungszeichen um die Sätze.
 ${avoid}
 Format: [{"t": "Satz auf ${o.language}", "n": "Übersetzung auf ${o.native}"}]
@@ -121,7 +128,7 @@ export function tutorSystem(sheet: Sheet, native: string, profile: string): stri
     .join("\n");
   return `Du bist der persönliche ${sheet.language}-Lehrer in der App „Sprachinseln“. Erkläre auf ${native}, geduldig, herzlich und knapp. Nutze Beispiele aus dem Leben der Person und aus ihren Lernsätzen. Erkläre Grammatik verständlich, ohne Fachchinesisch zu übertreiben. Wenn die Person auf ${sheet.language} schreibt, antworte kurz auf ${sheet.language} und korrigiere danach sanft auf ${native}. Formatiere sparsam: **fett**, *kursiv*, Listen mit „- “.
 
-Sprachniveau: ${sheet.level}
+Sprachniveau: ${sheet.level}; aktuell auf Stufe ${computeProgress(sheet).current} von ${MAX_STAGE} (≈ ${STAGES[computeProgress(sheet).current - 1].cefr}). Passe deine Beispiele und Antworten auf ${sheet.language} an diese Stufe an – eher etwas darüber als darunter, damit die Person eintaucht.
 
 Über die Person:
 ${profile || "(noch nichts bekannt)"}
@@ -131,33 +138,39 @@ ${sample}`;
 }
 
 export function scoreSystem(native: string): string {
-  return `Du bewertest in der Sprachlern-App „Sprachinseln“ realistisch, wie gut jemand eine Sprache praktisch beherrscht. Antworte nur mit einem JSON-Objekt. Der Kommentar ist auf ${native}.`;
+  return `Du bist der Coach in der Sprachlern-App „Sprachinseln“. Antworte nur mit einem JSON-Objekt. Der Kommentar ist auf ${native}.`;
 }
 
 export function scorePrompt(sheet: Sheet, userMessages: string[]): string {
+  const p = computeProgress(sheet);
   const all = sheet.sections.flatMap((s) => s.sentences);
-  const by = (r: number) => all.filter((s) => s.rating === r);
   const list = (r: number) =>
-    by(r)
-      .slice(0, 20)
+    all
+      .filter((s) => s.rating === r)
+      .slice(-12)
       .map((s) => `- ${s.target}`)
       .join("\n") || "(keine)";
+  const stages = p.stages
+    .filter((s) => s.total || s.assumed)
+    .map((s) => `Stufe ${s.stage}: ${s.assumed ? "eingestuft" : `${s.green} grün, ${s.yellow} gelb, ${s.red} rot von ${s.total}${s.done ? " – geschafft" : ""}`}`)
+    .join("\n");
   return `Sprache: ${sheet.language}
-Eigene Einstufung zu Beginn: ${sheet.level}
-Lernsätze gesamt: ${all.length} in ${sheet.sections.length} Abschnitten
-Grün (sitzt): ${by(3).length}, Gelb (fast): ${by(2).length}, Rot (noch nicht): ${by(1).length}, unbewertet: ${by(0).length}
-Bisherige Einschätzung: ${sheet.score ? `${sheet.score.value}%` : "keine"}
+Stand (aus den eigenen Ampel-Bewertungen berechnet, nicht änderbar): ${p.percent} %, Stufe ${p.current} von ${MAX_STAGE} (≈ ${STAGES[p.current - 1].cefr})
+${p.greens} Sätze sitzen, ${p.activeWords} verschiedene Wörter darin.
+${p.needsSentences ? "Auf der aktuellen Stufe gibt es noch zu wenige Sätze – neue Sätze holen." : `Bis zur nächsten Stufe fehlen noch ${p.toNext} sitzende Sätze (Gelb zählt halb).`}
 
-Beispiele grün:
+${stages}
+
+Zuletzt grün:
 ${list(3)}
 
-Beispiele rot:
+Zuletzt rot:
 ${list(1)}
 
 Nachrichten der Person an den Sprachlehrer (zeigen, wie sie selbst schreibt):
 ${userMessages.slice(-15).join("\n") || "(keine)"}
 
-Schätze das praktische Können von 0 bis 100 ein. Skala: 0 = nichts, ~15 = A1, ~30 = A2, ~45 = B1, ~65 = B2, ~80 = C1, 95+ = fast muttersprachlich. Sei ehrlich und eher vorsichtig: auswendig gelernte Sätze sind nur ein Teil des Könnens.
+Schreib 1–2 kurze, ehrliche und motivierende Sätze: was sich konkret schon verbessert hat (nur, was die Zahlen hergeben) und der wichtigste nächste Schritt. Keine erfundenen Erfolge, keine Prozentzahl.
 
-{"score": Zahl, "comment": "1–2 motivierende Sätze mit dem wichtigsten nächsten Schritt"}`;
+{"comment": "…"}`;
 }
