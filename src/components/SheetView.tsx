@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AppData, Rating, Sentence, Sheet } from "../types";
 import { allSentences, mapSentence, mapSheet, type Updater } from "../store";
-import { effectiveEngine, isRunActive, newRun, playSentence, stopPlayback, voicesFor, wait, bestVoice, previewOpenAI } from "../audio";
+import { effectiveEngine, isRunActive, newRun, playSentence, stopPlayback, unlockAudio, voicesFor, wait, bestVoice, previewOpenAI } from "../audio";
 import { OPENAI_VOICES } from "./SettingsForm";
 import { audioUrl, deleteAudio, systemSay, systemVoices, type SystemVoice } from "../platform";
 import { langByCode, langLabel } from "../languages";
@@ -49,6 +49,9 @@ export default function SheetView({
   const [menu, setMenu] = useState(false);
   const [voices, setVoices] = useState<SystemVoice[]>([]);
   const [question, setQuestion] = useState<string | null>(null);
+  const viewRef = useRef<HTMLDivElement>(null);
+  const topRef = useRef<HTMLElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef(sheet);
   sheetRef.current = sheet;
   const rateRef = useRef(rate);
@@ -69,6 +72,35 @@ export default function SheetView({
     window.scrollTo(0, 0);
   }, [sheet.id]);
 
+  // Exakte Höhe der fixierten Kopfzeile messen, damit die Abspielleiste nie abgeschnitten wird
+  useEffect(() => {
+    const top = topRef.current;
+    const view = viewRef.current;
+    if (!top || !view) return;
+    const sync = () => {
+      const h = Math.ceil(top.getBoundingClientRect().height);
+      view.style.setProperty("--sheet-top-h", `${h}px`);
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(top);
+    window.addEventListener("resize", sync);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+
+  // Menü beim Tippen außerhalb schließen
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [menu]);
+
   useEffect(() => {
     localStorage.setItem("si-rate", String(rate));
     localStorage.setItem("si-pause", String(pause));
@@ -82,6 +114,7 @@ export default function SheetView({
   const fresh = (id: string) => allSentences(sheetRef.current).find((s) => s.id === id);
 
   const playOne = async (s: Sentence) => {
+    unlockAudio();
     setRunningScope(null);
     setCurrent(s.id);
     try {
@@ -106,6 +139,7 @@ export default function SheetView({
       setCurrent(null);
       return;
     }
+    unlockAudio();
     const t = newRun();
     setRunningScope(sc);
     for (const s of listFor(sc)) {
@@ -158,6 +192,7 @@ export default function SheetView({
   const shownVoice = pendingVoice ?? currentVoice;
   const [previewing, setPreviewing] = useState(false);
   const previewVoice = async (voice: string) => {
+    unlockAudio();
     setPreviewing(true);
     try {
       if (engine === "system") {
@@ -198,24 +233,26 @@ export default function SheetView({
   let rowNo = 0;
 
   return (
-    <div className="sheet-view">
-      <header className="sheet-top">
-        <button className="btn ghost" onClick={onBack}>
+    <div className="sheet-view" ref={viewRef}>
+      <header className="sheet-top" ref={topRef}>
+        <button className="btn ghost sheet-back" onClick={onBack}>
           {tr.back}
         </button>
         <div className="sheet-title">
           <h1>{lang?.endonym ?? sheet.language}</h1>
           <span>
-            {langName} · {all.length} {tr.sentences} · <i className="dot g" /> {counts[3]} <i className="dot y" /> {counts[2]} <i className="dot r" /> {counts[1]}
+            <span className="label-desktop">{langName} · </span>
+            {all.length} {tr.sentences} · <i className="dot g" /> {counts[3]} <i className="dot y" /> {counts[2]} <i className="dot r" /> {counts[1]}
             {" "}
             · <b>{progress.percent} %</b>
           </span>
         </div>
         <div className="sheet-actions">
-          <button className="btn" onClick={onAddSection}>
-            {tr.addSentences}
+          <button className="btn sheet-add-btn" onClick={onAddSection}>
+            <span className="label-desktop">{tr.addSentences}</span>
+            <span className="label-mobile">{tr.addSentencesShort}</span>
           </button>
-          <div className="menu-wrap">
+          <div className="menu-wrap" ref={menuRef}>
             <button className="icon-btn" onClick={() => setMenu((m) => !m)} aria-label={tr.more}>
               ⋯
             </button>
@@ -274,58 +311,60 @@ export default function SheetView({
       />
       <ProgressPanel sheet={sheet} full coaching={scoring} onCoach={rateProgress} />
 
-      <div className="playbar">
-        <button className={`play-main ${runningScope ? "on" : ""}`} onClick={() => playAll(scope)}>
-          {runningScope ? tr.stop : tr.playAll}
-        </button>
-        <label>
-          {tr.scope}
-          <select value={scope} onChange={(e) => setScope(e.target.value)}>
-            <option value="all">{tr.allSentences}</option>
-            <option value="open">{tr.notGreen}</option>
-            <option value="red">{tr.onlyRed}</option>
-            {sheet.sections.map((s) => (
-              <option key={s.id} value={s.id}>
-                {sectionLabel(s.title)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {tr.tempo}
-          <select value={rate} onChange={(e) => setRate(Number(e.target.value))}>
-            {RATES.map((r) => (
-              <option key={r} value={r}>
-                {r.toLocaleString("de-DE")}×
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {tr.pause}
-          <select value={pause} onChange={(e) => setPause(Number(e.target.value))}>
-            {PAUSES.map((p) => (
-              <option key={p} value={p}>
-                {p} s
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="toggle">
-          <input type="checkbox" checked={hideNative} onChange={(e) => (setHideNative(e.target.checked), setRevealed(new Set()))} />
-          {tr.hideTranslation}
-        </label>
-        {audioJob && (
-          <span className={`audio-job ${audioJob.error ? "bad" : ""}`} title={audioJob.error}>
-            {audioJob.error ? (
-              <>
-                {tr.audioError}: {audioJob.error.replace(/^Error: /, "")} <button className="link" onClick={startAudioJob}>{tr.again}</button>
-              </>
-            ) : (
-              tr.generatingAudio(audioJob.done, audioJob.total)
-            )}
-          </span>
-        )}
+      <div className="playbar-dock">
+        <div className="playbar">
+          <button className={`play-main ${runningScope ? "on" : ""}`} onClick={() => playAll(scope)}>
+            {runningScope ? tr.stop : tr.playAll}
+          </button>
+          <label className="pb-scope">
+            <span>{tr.scope}</span>
+            <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label={tr.scope}>
+              <option value="all">{tr.allSentences}</option>
+              <option value="open">{tr.notGreen}</option>
+              <option value="red">{tr.onlyRed}</option>
+              {sheet.sections.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {sectionLabel(s.title)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="pb-tempo">
+            <span>{tr.tempo}</span>
+            <select value={rate} onChange={(e) => setRate(Number(e.target.value))} aria-label={tr.tempo}>
+              {RATES.map((r) => (
+                <option key={r} value={r}>
+                  {r.toLocaleString("de-DE")}×
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="pb-pause">
+            <span>{tr.pause}</span>
+            <select value={pause} onChange={(e) => setPause(Number(e.target.value))} aria-label={tr.pause}>
+              {PAUSES.map((p) => (
+                <option key={p} value={p}>
+                  {p} s
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="toggle pb-hide">
+            <input type="checkbox" checked={hideNative} onChange={(e) => (setHideNative(e.target.checked), setRevealed(new Set()))} />
+            <span>{tr.hideTranslation}</span>
+          </label>
+          {audioJob && (
+            <span className={`audio-job ${audioJob.error ? "bad" : ""}`} title={audioJob.error}>
+              {audioJob.error ? (
+                <>
+                  {tr.audioError}: {audioJob.error.replace(/^Error: /, "")} <button className="link" onClick={startAudioJob}>{tr.again}</button>
+                </>
+              ) : (
+                tr.generatingAudio(audioJob.done, audioJob.total)
+              )}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="table-wrap">
@@ -365,9 +404,9 @@ export default function SheetView({
                 rowNo++;
                 const hidden = hideNative && !revealed.has(s.id);
                 return (
-                  <tr key={s.id} id={`row-${s.id}`} className={`${current === s.id ? "current" : ""} r${s.rating}`}>
-                    <td className="no">{rowNo}</td>
-                    <td>
+                  <tr key={s.id} id={`row-${s.id}`} className={`sentence-row ${current === s.id ? "current" : ""} r${s.rating}`}>
+                    <td className="no td-no">{rowNo}</td>
+                    <td className="td-audio">
                       <button
                         className={`audio-btn ${current === s.id ? "on" : ""} ${!s.audio && engine !== "browser" ? "pending" : ""}`}
                         onClick={() => (current === s.id && !runningScope ? (stopPlayback(), setCurrent(null)) : playOne(s))}
@@ -377,18 +416,18 @@ export default function SheetView({
                         {current === s.id ? "❚❚" : "▶"}
                       </button>
                     </td>
-                    <td className="target" lang={sheet.langCode}>
+                    <td className="target td-target" lang={sheet.langCode}>
                       {s.target}
                       {s.romanized && <small className="roman">{s.romanized}</small>}
                     </td>
                     <td
-                      className={`native ${hidden ? "veiled" : ""}`}
+                      className={`native td-native ${hidden ? "veiled" : ""}`}
                       onClick={() => hidden && setRevealed((r) => new Set(r).add(s.id))}
                       title={hidden ? tr.reveal : undefined}
                     >
                       {s.native}
                     </td>
-                    <td>
+                    <td className="td-ampel">
                       <div className="ampel" role="radiogroup" aria-label={tr.ratingGroup}>
                         {([1, 2, 3] as Rating[]).map((r) => (
                           <button
@@ -403,7 +442,7 @@ export default function SheetView({
                         ))}
                       </div>
                     </td>
-                    <td>
+                    <td className="td-ask">
                       <button
                         className="ask-btn"
                         title={tr.askTutor}

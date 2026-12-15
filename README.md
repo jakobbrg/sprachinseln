@@ -4,6 +4,14 @@
 
 ## Download (English)
 
+### iPhone & Android (free, no App Store needed)
+
+1. Open **[jakobbrg.github.io/sprachinseln](https://jakobbrg.github.io/sprachinseln/)** in **Safari** on your iPhone (or Chrome on Android).
+2. Tap the **Share** button (`□↑`) at the bottom of Safari and choose **Add to Home Screen** (*Zum Home-Bildschirm*).
+3. Open **Sprachinseln** from your Home Screen — it runs full-screen like a native app, stores your sentences & audio offline on your phone, and updates automatically.
+
+Each person enters their own **OpenAI API key** on first start (stored only on their phone).
+
 ### Mac
 
 1. Go to the **[latest release](https://github.com/jakobbrg/sprachinseln/releases/latest)** and download the file ending in **`_universal.dmg`** (works on Intel and Apple Silicon).
@@ -125,7 +133,11 @@ Der `identifier` (`org.sprachinseln.app`) darf sich nie ändern, sonst findet di
 
 ## Wo liegen meine Daten?
 
-In der Desktop-App im App-Datenordner (z. B. `~/Library/Application Support/org.sprachinseln.app/` auf dem Mac): `data.json` mit allen Sätzen und Bewertungen, eine Sicherung `data.backup.json` und der Ordner `audio/`. In der Web-Version im Browser-Speicher.
+In der Desktop-App im App-Datenordner (z. B. `~/Library/Application Support/org.sprachinseln.app/` auf dem Mac): `data.json` mit allen Sätzen und Bewertungen, eine Sicherung `data.backup.json` und der Ordner `audio/`. In der Handy-/Web-Version lokal im Browser-Speicher (`localStorage` + `IndexedDB`). Über *Einstellungen → Sicherung & Gerätewechsel* lassen sich Sprachinseln jederzeit als JSON-Datei exportieren und zwischen Mac und iPhone übertragen.
+
+## Handy-Version veröffentlichen (kostenlos via GitHub Pages)
+
+Die Workflow-Datei `.github/workflows/pages.yml` baut die Web-/iPhone-App (PWA) bei jedem Push auf `main` automatisch und stellt sie kostenlos unter `https://jakobbrg.github.io/sprachinseln/` bereit. Einmalig im GitHub-Repository unter *Settings → Pages → Source* auf **GitHub Actions** umstellen — danach können alle Freunde den Link in Safari öffnen und über *Teilen → Zum Home-Bildschirm* als kostenlose iPhone-App installieren.
 
 ## Aufbau
 

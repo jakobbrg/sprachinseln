@@ -44,7 +44,7 @@ const de = {
   checking: "Prüfe …",
   check: "Prüfen",
   keyWorks: "Schlüssel funktioniert.",
-  keyHint: "Einen Schlüssel erstellst du unter platform.openai.com → API keys. Er bleibt nur auf diesem Computer gespeichert.",
+  keyHint: "Einen Schlüssel erstellst du unter platform.openai.com → API keys. Er bleibt nur auf diesem Gerät gespeichert.",
   model: "Modell",
   recommended: "(empfohlen)",
   errKey: "Der OpenAI API-Schlüssel ist ungültig. Bitte prüfe ihn in den Einstellungen.",
@@ -121,6 +121,7 @@ const de = {
   // Tabelle
   back: "← Inseln",
   addSentences: "+ Neue Sätze hinzufügen",
+  addSentencesShort: "+ Sätze",
   more: "Mehr",
   autoVoice: "Automatisch (beste Stimme)",
   preview: "Probe",
@@ -164,7 +165,7 @@ const de = {
   micListening: "Ich höre zu … zum Beenden nochmal auf das Mikrofon klicken.",
   micTranscribing: "Wandle Sprache in Text um …",
   micListeningAuto: "Ich höre zu – sprich einfach. Sobald du eine kurze Pause machst, schicke ich deine Antwort ab.",
-  micDenied: "Kein Zugriff aufs Mikrofon. Bitte in den Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon erlauben.",
+  micDenied: "Kein Zugriff aufs Mikrofon. Bitte in den Browser- oder Systemeinstellungen erlauben.",
   micDeniedMac: "Das Mikrofon ist noch gesperrt. Die Systemeinstellungen sind jetzt geöffnet: Schalter bei „Sprachinseln“ einschalten, dann nochmal aufs Mikrofon klicken.",
   micUnsupported: "Dieses Fenster kann nicht aufs Mikrofon zugreifen.",
   micFailed: "Die Sprache konnte nicht erkannt werden. Bitte nochmal versuchen.",
@@ -228,6 +229,16 @@ const de = {
   levelUpOk: "Weiter üben",
   nextSentences: (a: number, b: number) => (a === b ? `Nächste Sätze: Stufe ${a}` : `Nächste Sätze: Stufe ${a}–${b}`),
   historyTitle: "Sätze, die sitzen – letzte 30 Tage",
+
+  // Mobil & Sicherung
+  iosInstallTitle: "Als App auf dem iPhone nutzen",
+  iosInstallText: "Tippe unten in Safari auf Teilen (□↑) → „Zum Home-Bildschirm“. Kostenlos, Vollbild und auch offline.",
+  backupTitle: "Sicherung & Gerätewechsel",
+  backupHint: "Speichere deine Sprachinseln und Fortschritte als Datei – z. B. für den Wechsel zwischen Mac und iPhone. API-Schlüssel werden nicht exportiert.",
+  backupExport: "Daten exportieren",
+  backupImport: "Daten importieren",
+  backupImported: (n: number) => `${n} ${n === 1 ? "Insel" : "Inseln"} importiert.`,
+  backupInvalid: "Die Datei konnte nicht gelesen werden.",
 };
 
 type Dict = typeof de;
@@ -264,7 +275,7 @@ const en: Dict = {
   checking: "Checking …",
   check: "Check",
   keyWorks: "Key works.",
-  keyHint: "Create a key at platform.openai.com → API keys. It is stored only on this computer.",
+  keyHint: "Create a key at platform.openai.com → API keys. It is stored only on this device.",
   model: "Model",
   recommended: "(recommended)",
   errKey: "The OpenAI API key is invalid. Please check it in the settings.",
@@ -337,6 +348,7 @@ const en: Dict = {
 
   back: "← Islands",
   addSentences: "+ Add new sentences",
+  addSentencesShort: "+ Add",
   more: "More",
   autoVoice: "Automatic (best voice)",
   preview: "Preview",
@@ -378,7 +390,7 @@ const en: Dict = {
   micListening: "Listening … click the microphone again when you are done.",
   micTranscribing: "Turning speech into text …",
   micListeningAuto: "Listening – just talk. When you pause briefly, I send your answer.",
-  micDenied: "No access to the microphone. Please allow it in System Settings → Privacy & Security → Microphone.",
+  micDenied: "No access to the microphone. Please allow it in your browser or system settings.",
   micDeniedMac: "The microphone is still blocked. System Settings is now open: turn on the switch next to “Sprachinseln”, then click the microphone again.",
   micUnsupported: "This window cannot access the microphone.",
   micFailed: "Your speech could not be recognised. Please try again.",
@@ -440,6 +452,15 @@ const en: Dict = {
   levelUpOk: "Keep practising",
   nextSentences: (a: number, b: number) => (a === b ? `Next sentences: stage ${a}` : `Next sentences: stage ${a}–${b}`),
   historyTitle: "Sentences that stick – last 30 days",
+
+  iosInstallTitle: "Use as an iPhone app",
+  iosInstallText: "In Safari, tap Share (□↑) at the bottom → “Add to Home Screen”. Free, full-screen and works offline.",
+  backupTitle: "Backup & transfer",
+  backupHint: "Save your islands and progress as a file – e.g. to move between Mac and iPhone. API keys are not exported.",
+  backupExport: "Export data",
+  backupImport: "Import data",
+  backupImported: (n: number) => `Imported ${n} ${n === 1 ? "island" : "islands"}.`,
+  backupInvalid: "Could not read this backup file.",
 };
 
 const dicts: Record<UiLang, Dict> = { de, en };

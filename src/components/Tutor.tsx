@@ -9,7 +9,7 @@ import { canTalk } from "../speech";
 import MicButton from "./MicButton";
 import { langLabel } from "../languages";
 
-const SIZE = 64;
+const bubbleSize = () => (typeof window !== "undefined" && window.innerWidth <= 700 ? 54 : 64);
 
 /** Verschiebbare Sprechblase → kleiner Sprachlehrer-Chat */
 export default function Tutor({
@@ -34,19 +34,27 @@ export default function Tutor({
   const baseRef = useRef("");
   const inputRef = useRef("");
   inputRef.current = input;
-  const [pos, setPos] = useState(() => data.settings.bubblePos ?? { x: window.innerWidth - SIZE - 28, y: window.innerHeight - SIZE - 28 });
+  const [size, setSize] = useState(bubbleSize);
+  const [pos, setPos] = useState(() => {
+    const s = bubbleSize();
+    return data.settings.bubblePos ?? { x: window.innerWidth - s - 20, y: window.innerHeight - s - 24 };
+  });
   const drag = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef(sheet);
   sheetRef.current = sheet;
 
   // Im Fenster halten
-  const clamp = (p: { x: number; y: number }) => ({
-    x: Math.min(Math.max(8, p.x), window.innerWidth - SIZE - 8),
-    y: Math.min(Math.max(8, p.y), window.innerHeight - SIZE - 8),
+  const clamp = (p: { x: number; y: number }, s = size) => ({
+    x: Math.min(Math.max(8, p.x), window.innerWidth - s - 8),
+    y: Math.min(Math.max(8, p.y), window.innerHeight - s - 16),
   });
   useEffect(() => {
-    const onResize = () => setPos((p) => clamp(p));
+    const onResize = () => {
+      const s = bubbleSize();
+      setSize(s);
+      setPos((p) => clamp(p, s));
+    };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -102,11 +110,11 @@ export default function Tutor({
     else setOpen((o) => !o);
   };
 
-  // Panel je nach Position der Blase links/rechts bzw. oben/unten öffnen
+  // Panel je nach Position der Blase links/rechts bzw. oben/unten öffnen (auf Mobil Vollbild über CSS)
   const panelW = Math.min(420, window.innerWidth - 32);
   const panelH = Math.min(560, window.innerHeight - 120);
-  const left = pos.x + SIZE / 2 > window.innerWidth / 2 ? pos.x + SIZE - panelW : pos.x;
-  const top = pos.y > window.innerHeight / 2 ? pos.y - panelH - 12 : pos.y + SIZE + 12;
+  const left = pos.x + size / 2 > window.innerWidth / 2 ? pos.x + size - panelW : pos.x;
+  const top = pos.y > window.innerHeight / 2 ? pos.y - panelH - 12 : pos.y + size + 12;
 
   return (
     <>
@@ -197,7 +205,7 @@ export default function Tutor({
       )}
       <button
         className={`tutor-bubble ${open ? "open" : ""}`}
-        style={{ left: pos.x, top: pos.y, width: SIZE, height: SIZE }}
+        style={{ left: pos.x, top: pos.y, width: size, height: size }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

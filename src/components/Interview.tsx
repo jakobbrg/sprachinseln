@@ -14,7 +14,7 @@ import {
 import { LANGUAGES, LEVELS, langByCode, langLabel, levelLabel } from "../languages";
 import { t, getUiLang } from "../i18n";
 import { computeProgress, stageFromLevel, stagesForBatches } from "../progress";
-import { canTalk, speakText, stopSpeaking } from "../speech";
+import { canTalk, speakText, stopSpeaking, unlockSpeechAudio } from "../speech";
 import { startLive, type LiveSession } from "../live";
 import { ensureSttModel, getSttStatus, onSttStatus, supportsParakeet, type SttStatus } from "../stt";
 import MicButton from "./MicButton";
@@ -266,6 +266,7 @@ export default function Interview({
   };
 
   const start = () => {
+    unlockSpeechAudio();
     setPhase("chat");
     if (voiceRef.current && needsParakeet) {
       ensureSttModel(true).catch(() => {});
@@ -284,6 +285,7 @@ export default function Interview({
   };
 
   const toggleVoice = (on: boolean) => {
+    if (on) unlockSpeechAudio();
     stopVoiceSession();
     setVoice(on);
     voiceRef.current = on;
@@ -420,6 +422,7 @@ export default function Interview({
   const voiceError = error || (mic.bad ? mic.msg : "");
 
   const handleOrbClick = () => {
+    unlockSpeechAudio();
     if (orbState === "listening") {
       finishListening();
     } else if (orbState === "speaking" || orbState === "idle") {
@@ -539,7 +542,7 @@ export default function Interview({
                 <div key={i} className={`bubble ${m.role}`}>
                   {m.content}
                   {talk && m.role === "assistant" && (
-                    <button className="replay" onClick={() => readAloud(m.content)} title={t().replay} aria-label={t().replay}>
+                    <button className="replay" onClick={() => (unlockSpeechAudio(), readAloud(m.content))} title={t().replay} aria-label={t().replay}>
                       ▶
                     </button>
                   )}

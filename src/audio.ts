@@ -129,7 +129,32 @@ export async function generateAudio(s: Settings, sheet: Sheet, sentence: Sentenc
 // ------------------------------------------------------------ Wiedergabe
 
 const player = new Audio();
+player.setAttribute("playsinline", "");
+player.preload = "auto";
 let token = 0;
+let audioUnlocked = false;
+
+/** Kurzer stiller WAV-Puffer, um <audio> auf iOS Safari beim ersten Tippen synchron freizuschalten */
+const SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+export function unlockAudio() {
+  if (audioUnlocked) return;
+  audioUnlocked = true;
+  if (!player.src) {
+    player.src = SILENT_WAV;
+    const p = player.play();
+    if (p) {
+      p.then(() => {
+        if (player.src === SILENT_WAV) {
+          player.pause();
+          player.currentTime = 0;
+        }
+      }).catch(() => {
+        audioUnlocked = false;
+      });
+    }
+  }
+}
 
 export function stopPlayback() {
   token++;
@@ -151,6 +176,7 @@ function speakBrowser(text: string, lang: string, rate: number, my: number): Pro
     if (voice) u.voice = voice;
     u.onend = u.onerror = () => resolve();
     if (my !== token) return resolve();
+    speechSynthesis.resume?.();
     speechSynthesis.speak(u);
   });
 }
@@ -175,19 +201,38 @@ export async function playSentence(
   if (my !== token) return;
   if (!name) return speakBrowser(sentence.target, sheet.langCode, rate, my);
   player.src = await audioUrl(name);
-  player.playbackRate = rate;
-  player.preservesPitch = true;
+  if (my !== token) return;
+  const applyRate = () => {
+    player.playbackRate = rate;
+    player.preservesPitch = true;
+  };
+  applyRate();
+  if ("mediaSession" in navigator && typeof MediaMetadata !== "undefined") {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: sentence.target,
+        artist: sheet.language,
+        album: "Sprachinseln",
+      });
+    } catch {
+      /* nicht unterstützt */
+    }
+  }
   await new Promise<void>((resolve) => {
     const done = () => {
+      player.removeEventListener("loadedmetadata", applyRate);
+      player.removeEventListener("playing", applyRate);
       player.removeEventListener("ended", done);
       player.removeEventListener("pause", done);
       player.removeEventListener("error", done);
       resolve();
     };
+    player.addEventListener("loadedmetadata", applyRate);
+    player.addEventListener("playing", applyRate);
     player.addEventListener("ended", done);
     player.addEventListener("pause", done);
     player.addEventListener("error", done);
-    player.play().catch(done);
+    player.play().then(applyRate).catch(done);
   });
 }
 

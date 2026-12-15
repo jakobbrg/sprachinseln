@@ -1,9 +1,22 @@
+import { useState } from "react";
 import type { AppData } from "../types";
 import { allSentences } from "../store";
 import { langByCode, langLabel } from "../languages";
 import { t } from "../i18n";
+import { isTauri } from "../platform";
 import Logo from "./Logo";
 import ProgressPanel from "./ProgressPanel";
+
+function shouldShowIosInstall(): boolean {
+  if (isTauri || typeof window === "undefined") return false;
+  if (localStorage.getItem("si-ios-hint-dismissed") === "1") return false;
+  const ua = navigator.userAgent;
+  const isIos = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone =
+    window.matchMedia?.("(display-mode: standalone)").matches ||
+    (navigator as unknown as { standalone?: boolean }).standalone === true;
+  return isIos && !standalone;
+}
 
 /** Ruhige Linienzeichnung einer Insel, je Sprache leicht anders platziert */
 function IslandArt({ seed }: { seed: string }) {
@@ -51,6 +64,12 @@ export default function Home({
   scoring: Record<string, boolean>;
   rateProgress: (id: string) => void;
 }) {
+  const [showIosHint, setShowIosHint] = useState(shouldShowIosInstall);
+  const dismissIosHint = () => {
+    localStorage.setItem("si-ios-hint-dismissed", "1");
+    setShowIosHint(false);
+  };
+
   return (
     <div className="home">
       <header className="topbar">
@@ -65,6 +84,18 @@ export default function Home({
           ⚙
         </button>
       </header>
+
+      {showIosHint && (
+        <div className="ios-banner" role="note">
+          <div>
+            <strong>{t().iosInstallTitle}</strong>
+            <span>{t().iosInstallText}</span>
+          </div>
+          <button className="icon-btn small" onClick={dismissIosHint} aria-label={t().close}>
+            ✕
+          </button>
+        </div>
+      )}
 
       <main className="islands">
         {data.sheets.map((sh) => {

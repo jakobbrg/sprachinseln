@@ -77,7 +77,7 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
         <h3>{tr.yourAI}</h3>
         <p className="hint">{tr.yourAIHint}</p>
         <div className="provider-grid">
-          {PROVIDERS.map((p) => {
+          {PROVIDERS.filter((p) => isTauri || !p.desktopOnly).map((p) => {
             const disabled = p.desktopOnly && !isTauri;
             const [title, sub] = de ? PROVIDER_DE[p.id] : [p.title, p.sub];
             return (
@@ -165,13 +165,15 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
               <b>{tr.ttsOpenAI}</b> {tr.ttsOpenAIText}
             </span>
           </label>
-          <label className={!macSystem ? "muted" : ""}>
-            <input type="radio" checked={value.tts === "system"} disabled={!macSystem} onChange={() => set("tts", "system")} />
-            <span>
-              <b>{tr.ttsSystem}</b> {tr.ttsSystemText}
-              <small> {tr.ttsSystemTip}</small>
-            </span>
-          </label>
+          {isTauri && (
+            <label className={!macSystem ? "muted" : ""}>
+              <input type="radio" checked={value.tts === "system"} disabled={!macSystem} onChange={() => set("tts", "system")} />
+              <span>
+                <b>{tr.ttsSystem}</b> {tr.ttsSystemText}
+                <small> {tr.ttsSystemTip}</small>
+              </span>
+            </label>
+          )}
           <label>
             <input type="radio" checked={value.tts === "browser"} onChange={() => set("tts", "browser")} />
             <span>

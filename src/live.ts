@@ -9,7 +9,7 @@
  *     im Browser oder bei anderen Sprachen greift automatisch OpenAI-STT als Ersatz.
  */
 import type { Settings } from "./types";
-import { openMicStream, transcribe } from "./speech";
+import { openMicStream, pickRecorderMime, transcribe } from "./speech";
 import { concatInt16, downsampleTo16k, readVoiceBars, supportsParakeet, transcribeLocal } from "./stt";
 
 export interface LiveSession {
@@ -53,67 +53,40 @@ export async function startLive(o: LiveOptions): Promise<LiveSession> {
   const stream = await openMicStream();
   const useLocal = supportsParakeet(o.lang);
 
-  // Ersatz-Recorder für Browser / nicht-europäische Sprachen / Fallback falls Modell noch lädt
+  // Ersatz-Recorder für Browser / iPhone / nicht-europäische Sprachen / Fallback falls Modell noch lädt
   const canRecordBlob = typeof MediaRecorder !== "undefined";
-  const mime = canRecordBlob
-    ? ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported?.(m))
-    : undefined;
+  const mime = pickRecorderMime();
   const recorder = canRecordBlob ? new MediaRecorder(stream, mime ? { mimeType: mime } : undefined) : null;
+  const isSafari = typeof navigator !== "undefined" && /Safari/.test(navigator.userAgent) && !/Chrome|Chromium/.test(navigator.userAgent);
   const blobChunks: Blob[] = [];
   if (recorder) {
     recorder.ondataavailable = (e) => e.data.size && blobChunks.push(e.data);
     recorder.start(250);
   }
 
-  // Mikrofon → AudioWorklet (PCM 16 kHz) + AnalyserNode (Echtzeit-Spektrum)
-  const ctx = new AudioContext();
-  const workletUrl = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
-  await ctx.audioWorklet.addModule(workletUrl);
-  URL.revokeObjectURL(workletUrl);
+  // Mikrofon → AnalyserNode (Echtzeit-Spektrum & VAD); AudioWorklet nur in der Desktop-App für lokales Parakeet nötig
+  const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ctx = new Ctor();
+  if (ctx.state === "suspended") await ctx.resume().catch(() => {});
 
   const source = ctx.createMediaStreamSource(stream);
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 128;
   analyser.smoothingTimeConstant = 0.68;
-  const node = new AudioWorkletNode(ctx, "si-capture");
   source.connect(analyser);
-  source.connect(node);
 
+  let node: AudioWorkletNode | null = null;
   const pcmChunks: Int16Array[] = [];
   let speechMs = 0;
   let lastLoud = performance.now();
+  let lastTick = performance.now();
   let pauseFired = false;
   const pauseMs = o.pauseMs ?? 1350;
 
-  let released = false;
-  let raf = 0;
-  const freqBuf = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
-
-  if (o.onSpectrum || o.onLevel) {
-    const tick = () => {
-      if (released) return;
-      const { level, bars } = readVoiceBars(analyser, freqBuf, 1.45);
-      o.onLevel?.(level);
-      o.onSpectrum?.(bars);
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-  }
-
-  node.port.onmessage = (e: MessageEvent<Float32Array>) => {
-    const frame = e.data;
-    if (useLocal) {
-      pcmChunks.push(downsampleTo16k(frame, ctx.sampleRate));
-    }
-
-    // Lautstärke + Stille-Erkennung (VAD)
-    let sum = 0;
-    for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i];
-    const rms = Math.sqrt(sum / frame.length);
-    const frameMs = (frame.length / ctx.sampleRate) * 1000;
+  const updateVad = (rms: number, dtMs: number) => {
     const now = performance.now();
     if (rms > 0.018) {
-      speechMs += frameMs;
+      speechMs += dtMs;
       lastLoud = now;
     } else if (speechMs >= 220 && !pauseFired && o.onPause && now - lastLoud > pauseMs) {
       pauseFired = true;
@@ -121,14 +94,61 @@ export async function startLive(o: LiveOptions): Promise<LiveSession> {
     }
   };
 
+  if (useLocal && ctx.audioWorklet) {
+    const workletUrl = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
+    await ctx.audioWorklet.addModule(workletUrl);
+    URL.revokeObjectURL(workletUrl);
+    node = new AudioWorkletNode(ctx, "si-capture");
+    source.connect(node);
+    node.port.onmessage = (e: MessageEvent<Float32Array>) => {
+      const frame = e.data;
+      pcmChunks.push(downsampleTo16k(frame, ctx.sampleRate));
+      let sum = 0;
+      for (let i = 0; i < frame.length; i++) sum += frame[i] * frame[i];
+      updateVad(Math.sqrt(sum / frame.length), (frame.length / ctx.sampleRate) * 1000);
+    };
+  }
+
+  let released = false;
+  let raf = 0;
+  const freqBuf = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+  const timeBuf = new Uint8Array(new ArrayBuffer(analyser.fftSize));
+
+  if (o.onSpectrum || o.onLevel || (!node && o.onPause)) {
+    const tick = () => {
+      if (released) return;
+      if (o.onSpectrum || o.onLevel) {
+        const { level, bars } = readVoiceBars(analyser, freqBuf, 1.45);
+        o.onLevel?.(level);
+        o.onSpectrum?.(bars);
+      }
+      if (!node && o.onPause) {
+        const now = performance.now();
+        const dt = Math.min(100, now - lastTick);
+        lastTick = now;
+        analyser.getByteTimeDomainData(timeBuf);
+        let sum = 0;
+        for (let i = 0; i < timeBuf.length; i++) {
+          const v = (timeBuf[i] - 128) / 128;
+          sum += v * v;
+        }
+        updateVad(Math.sqrt(sum / timeBuf.length), dt);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  }
+
   const release = () => {
     if (released) return;
     released = true;
     cancelAnimationFrame(raf);
-    node.port.onmessage = null;
+    if (node) {
+      node.port.onmessage = null;
+      node.disconnect();
+    }
     source.disconnect();
     analyser.disconnect();
-    node.disconnect();
     ctx.close().catch(() => {});
     stream.getTracks().forEach((tr) => tr.stop());
     o.onLevel?.(0);
@@ -138,8 +158,9 @@ export async function startLive(o: LiveOptions): Promise<LiveSession> {
   const stopRecorder = (): Promise<Blob | null> =>
     new Promise((resolve) => {
       if (!recorder) return resolve(null);
-      if (recorder.state === "inactive") return resolve(new Blob(blobChunks, { type: recorder.mimeType }));
-      recorder.onstop = () => resolve(new Blob(blobChunks, { type: recorder.mimeType }));
+      const blobType = recorder.mimeType || mime || (isSafari ? "audio/mp4" : "audio/webm");
+      if (recorder.state === "inactive") return resolve(new Blob(blobChunks, { type: blobType }));
+      recorder.onstop = () => resolve(new Blob(blobChunks, { type: blobType }));
       recorder.stop();
     });
 

@@ -27,6 +27,12 @@ export interface Recording {
 
 const MIME_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
 
+/** Passenden Aufnahme-MIME-Typ wählen (auf iOS Safari ist das audio/mp4) */
+export function pickRecorderMime(): string | undefined {
+  if (typeof MediaRecorder === "undefined") return undefined;
+  return MIME_TYPES.find((m) => MediaRecorder.isTypeSupported?.(m));
+}
+
 export async function openMicStream(): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error(t().micUnsupported);
   try {
@@ -45,18 +51,19 @@ export async function openMicStream(): Promise<MediaStream> {
 
 export async function startRecording(): Promise<Recording> {
   const stream = await openMicStream();
-  const mimeType = MIME_TYPES.find((m) => MediaRecorder.isTypeSupported?.(m));
+  const mimeType = pickRecorderMime();
   const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   rec.start();
   const release = () => stream.getTracks().forEach((tr) => tr.stop());
+  const isSafari = typeof navigator !== "undefined" && /Safari/.test(navigator.userAgent) && !/Chrome|Chromium/.test(navigator.userAgent);
   return {
     stop: () =>
       new Promise((resolve) => {
         rec.onstop = () => {
           release();
-          resolve(new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" }));
+          resolve(new Blob(chunks, { type: rec.mimeType || mimeType || (isSafari ? "audio/mp4" : "audio/webm") }));
         };
         rec.stop();
       }),
@@ -70,7 +77,8 @@ export async function startRecording(): Promise<Recording> {
 
 // ------------------------------------------------------------ Sprache → Text (OpenAI-Ersatzweg)
 
-const extFor = (type: string) => (type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : type.includes("wav") ? "wav" : "webm");
+const extFor = (type: string) =>
+  type.includes("mp4") || type.includes("aac") ? "m4a" : type.includes("ogg") ? "ogg" : type.includes("wav") ? "wav" : "webm";
 
 /** Liest einen gestreamten Transkriptions-Antwortkörper (Server-Sent Events) und meldet Zwischenstände */
 async function readStream(res: Response, onText: (text: string) => void): Promise<string> {
@@ -138,6 +146,48 @@ export async function transcribe(s: Settings, audio: Blob, lang?: string, onText
 const ZERO_BARS = [0, 0, 0, 0, 0];
 let speakToken = 0;
 let activeCleanup: (() => void) | null = null;
+let sharedCtx: AudioContext | null = null;
+const speechAudio = typeof Audio !== "undefined" ? new Audio() : null;
+if (speechAudio) {
+  speechAudio.setAttribute("playsinline", "");
+  speechAudio.preload = "auto";
+}
+const SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+let speechUnlocked = false;
+
+function getAudioCtx(): AudioContext {
+  if (!sharedCtx || sharedCtx.state === "closed") {
+    const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    sharedCtx = new Ctor();
+  }
+  return sharedCtx;
+}
+
+/** Synchron beim Tippen aufrufen, damit iOS Safari Web Audio & <audio> für KI-Antworten freigibt */
+export function unlockSpeechAudio() {
+  if (typeof window === "undefined") return;
+  try {
+    const ctx = getAudioCtx();
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+  } catch {
+    /* ignorieren */
+  }
+  if (!speechUnlocked && speechAudio && !speechAudio.src) {
+    speechUnlocked = true;
+    speechAudio.src = SILENT_WAV;
+    const p = speechAudio.play();
+    if (p) {
+      p.then(() => {
+        if (speechAudio.src === SILENT_WAV) {
+          speechAudio.pause();
+          speechAudio.currentTime = 0;
+        }
+      }).catch(() => {
+        speechUnlocked = false;
+      });
+    }
+  }
+}
 
 export function stopSpeaking() {
   speakToken++;
@@ -148,36 +198,58 @@ export function stopSpeaking() {
   }
 }
 
+async function playWithAudioElement(buf: ArrayBuffer, my: number, onAudio?: AudioLevelCb): Promise<void> {
+  const url = URL.createObjectURL(new Blob([buf], { type: "audio/mpeg" }));
+  const audio = speechAudio ?? new Audio();
+  audio.src = url;
+  await new Promise<void>((resolve) => {
+    let raf = 0;
+    let doneFlag = false;
+    const startMs = performance.now();
+    const finish = () => {
+      if (doneFlag) return;
+      doneFlag = true;
+      cancelAnimationFrame(raf);
+      audio.pause();
+      audio.onended = null;
+      audio.onerror = null;
+      URL.revokeObjectURL(url);
+      onAudio?.(0, ZERO_BARS);
+      if (activeCleanup === finish) activeCleanup = null;
+      resolve();
+    };
+    activeCleanup = finish;
+    audio.onended = finish;
+    audio.onerror = finish;
+    if (my !== speakToken) return finish();
+    audio.play().catch(finish);
+    if (onAudio) {
+      const tick = () => {
+        if (doneFlag || my !== speakToken) return;
+        const s = (performance.now() - startMs) / 1000;
+        const bars = [0, 1, 2, 3, 4].map((i) => 0.16 + 0.24 * Math.abs(Math.sin(s * 3.8 + i * 0.9)));
+        onAudio(0.32, bars);
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+    }
+  });
+}
+
 /** Spielt einen MP3-Puffer über Web Audio ab und meldet live Frequenzbänder für den Kreis. */
 async function playBufferWithMeter(buf: ArrayBuffer, my: number, onAudio?: AudioLevelCb): Promise<void> {
-  const ctx = new AudioContext();
+  const ctx = getAudioCtx();
+  if (ctx.state === "suspended") {
+    await ctx.resume().catch(() => {});
+  }
   let decoded: AudioBuffer;
   try {
+    if (ctx.state !== "running") throw new Error("suspended");
     decoded = await ctx.decodeAudioData(buf.slice(0));
   } catch {
-    ctx.close().catch(() => {});
-    // Fallback über <audio>, falls decodeAudioData fehlschlägt
-    const url = URL.createObjectURL(new Blob([buf], { type: "audio/mpeg" }));
-    const audio = new Audio(url);
-    await new Promise<void>((resolve) => {
-      const finish = () => {
-        audio.pause();
-        URL.revokeObjectURL(url);
-        onAudio?.(0, ZERO_BARS);
-        resolve();
-      };
-      activeCleanup = finish;
-      audio.onended = finish;
-      audio.onerror = finish;
-      if (my !== speakToken) return finish();
-      audio.play().catch(finish);
-    });
-    return;
+    return playWithAudioElement(buf, my, onAudio);
   }
-  if (my !== speakToken) {
-    ctx.close().catch(() => {});
-    return;
-  }
+  if (my !== speakToken) return;
 
   const source = ctx.createBufferSource();
   source.buffer = decoded;
@@ -203,7 +275,6 @@ async function playBufferWithMeter(buf: ArrayBuffer, my: number, onAudio?: Audio
       }
       source.disconnect();
       analyser.disconnect();
-      ctx.close().catch(() => {});
       onAudio?.(0, ZERO_BARS);
       if (activeCleanup === finish) activeCleanup = null;
       resolve();
