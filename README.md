@@ -44,6 +44,16 @@ npm run tauri build    # fertige App (.app/.dmg, .msi, .deb …)
 npm run dev            # nur Web-Version im Browser (http://localhost:1420, API-Schlüssel nötig)
 ```
 
+## Fertige App weitergeben (Mac)
+
+```bash
+npm run tauri build -- --target universal-apple-darwin --bundles app
+codesign --force --deep -s - src-tauri/target/universal-apple-darwin/release/bundle/macos/Sprachinseln.app
+ditto -c -k --keepParent src-tauri/target/universal-apple-darwin/release/bundle/macos/Sprachinseln.app release/Sprachinseln-Mac.zip
+```
+
+Die ZIP läuft auf Intel- und Apple-Silicon-Macs. Weil die App nicht bei Apple beglaubigt ist, muss sie beim ersten Start einmal freigegeben werden: Rechtsklick auf die App → **Öffnen**, oder unter *Systemeinstellungen → Datenschutz & Sicherheit → Dennoch öffnen*. Jede Person trägt beim ersten Start ihren **eigenen** OpenAI API-Schlüssel ein.
+
 ## Wo liegen meine Daten?
 
 In der Desktop-App im App-Datenordner (z. B. `~/Library/Application Support/org.sprachinseln.app/` auf dem Mac): `data.json` mit allen Sätzen und Bewertungen, eine Sicherung `data.backup.json` und der Ordner `audio/`. In der Web-Version im Browser-Speicher.
