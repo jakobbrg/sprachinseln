@@ -53,7 +53,27 @@ export function accentInstructions(langCode: string, fallbackName: string): stri
   ].join("\n");
 }
 
-export async function openaiSpeech(s: Settings, langCode: string, langName: string, text: string, voice?: string): Promise<ArrayBuffer> {
+/** Regieanweisung fürs Gespräch (Interview): locker und in normalem Tempo statt Diktat-Ton */
+export function conversationInstructions(langCode: string, fallbackName: string): string {
+  const l = langByCode(langCode);
+  const lang = l?.en ?? fallbackName;
+  return [
+    `Voice: a warm, friendly person having a relaxed conversation with a friend, in ${lang}.`,
+    `Accent: natural native ${l?.accent ?? lang}.`,
+    `Tone: casual, curious and encouraging; never robotic, never like a teacher or an announcer.`,
+    `Pacing: normal conversational speed with natural pauses.`,
+    `Read the text exactly as written.`,
+  ].join("\n");
+}
+
+export async function openaiSpeech(
+  s: Settings,
+  langCode: string,
+  langName: string,
+  text: string,
+  voice?: string,
+  style: "learning" | "conversation" = "learning",
+): Promise<ArrayBuffer> {
   const model = s.openaiTtsModel || "gpt-4o-mini-tts";
   const res = await fetch("https://api.openai.com/v1/audio/speech", {
     method: "POST",
@@ -63,7 +83,12 @@ export async function openaiSpeech(s: Settings, langCode: string, langName: stri
       voice: voice || s.openaiVoice || "coral",
       input: text,
       // Nur die gpt-…-tts-Modelle verstehen Regieanweisungen
-      ...(model.startsWith("gpt-") ? { instructions: accentInstructions(langCode, langName) } : {}),
+      ...(model.startsWith("gpt-")
+        ? {
+            instructions:
+              style === "conversation" ? conversationInstructions(langCode, langName) : accentInstructions(langCode, langName),
+          }
+        : {}),
       response_format: "mp3",
     }),
   });

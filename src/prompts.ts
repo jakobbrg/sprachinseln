@@ -29,6 +29,8 @@ ${goal}
 Regeln:
 - Sprich ausschließlich ${c.native}, warm, locker, per Du.
 - Genau EINE kurze Frage pro Nachricht. Reagiere vorher in höchstens einem Satz auf die letzte Antwort.
+- Deine allererste Nachricht: ein kurzes Hallo und direkt die erste Frage – höchstens zwei Sätze. Erkläre NICHT die App, wie sie funktioniert oder was mit den Antworten passiert.
+- Deine Nachrichten werden auch laut vorgelesen: schreib so, wie man natürlich spricht, kurz und ohne Aufzählungen oder Sonderzeichen.
 - Frag nach konkreten Details (Namen, Orte, Gewohnheiten), denn daraus werden die Sätze.
 - Keine Listen, keine Überschriften, kein Markdown.
 - Sprachniveau der Person in ${c.language}: ${c.level}.

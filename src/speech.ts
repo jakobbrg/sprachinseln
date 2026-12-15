@@ -93,7 +93,7 @@ export function stopSpeaking() {
 export async function speakText(s: Settings, text: string, langCode: string, langName: string): Promise<void> {
   const my = ++speakToken;
   voicePlayer.pause();
-  const buf = await openaiSpeech(s, langCode, langName, text);
+  const buf = await openaiSpeech(s, langCode, langName, text, undefined, "conversation");
   if (my !== speakToken) return;
   const url = URL.createObjectURL(new Blob([buf], { type: "audio/mpeg" }));
   voicePlayer.src = url;

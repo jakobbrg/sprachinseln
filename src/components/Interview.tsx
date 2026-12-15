@@ -20,7 +20,7 @@ export type InterviewMode = { kind: "language" } | { kind: "section"; sheetId: s
 
 const KICKOFF: ChatMsg = {
   role: "user",
-  content: "(Die App startet das Interview. Begrüße mich kurz und stelle deine erste Frage.)",
+  content: "(Start: Sag kurz Hallo und stell sofort deine erste Frage. Keine Erklärung der App.)",
 };
 const BATCH = 50;
 
