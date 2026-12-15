@@ -17,12 +17,27 @@ export default function Welcome({ data, update }: { data: AppData; update: Updat
   const finish = () => update((d) => ({ ...d, settings: { ...draft, setupDone: true } }));
   const ready = advanced || keyOk;
 
+  // Sprachwahl sofort speichern, damit sie auch beim Neuladen der App gilt
+  const langSwitch = (
+    <div className="welcome-lang">
+      <UiLangSwitch
+        value={draft}
+        onChange={(s) => {
+          // Muttersprache mitziehen, solange sie noch der alten Oberflächensprache entspricht
+          if (s.nativeCode === draft.uiLang && s.uiLang !== draft.uiLang) {
+            s = { ...s, nativeCode: s.uiLang, nativeLanguage: s.uiLang === "de" ? "Deutsch" : "Englisch" };
+          }
+          setDraft(s);
+          update((d) => ({ ...d, settings: { ...d.settings, uiLang: s.uiLang } }));
+        }}
+      />
+    </div>
+  );
+
   if (step === 0) {
     return (
       <div className="welcome">
-        <div className="welcome-lang">
-          <UiLangSwitch value={draft} onChange={setDraft} />
-        </div>
+        {langSwitch}
         <div className="welcome-card">
           <Logo size={72} />
           <h1>Sprachinseln</h1>
@@ -51,6 +66,7 @@ export default function Welcome({ data, update }: { data: AppData; update: Updat
 
   return (
     <div className="welcome">
+      {langSwitch}
       <div className="welcome-card wide">
         <h2>{advanced ? tr.connectAI : tr.connectOpenAI}</h2>
         {advanced ? (
