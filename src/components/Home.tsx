@@ -3,24 +3,33 @@ import { allSentences } from "../store";
 import { langByCode } from "../languages";
 import Logo from "./Logo";
 
-/** Kleine Insel-Illustration, je Sprache leicht anders platziert */
+/** Ruhige Linienzeichnung einer Insel, je Sprache leicht anders platziert */
 function IslandArt({ seed }: { seed: string }) {
   const h = [...seed].reduce((a, c) => a + c.charCodeAt(0), 0);
-  const cx = 120 + (h % 160);
-  const flip = h % 2 ? 1 : -1;
+  const cx = 130 + (h % 140);
+  const f = h % 2 ? 1 : -1; // Neigung der Palme
+  const far = cx > 200 ? 70 : 330; // kleine Insel am Horizont
+  const top = { x: cx + 14 * f, y: 66 };
   return (
     <svg className="island-art" viewBox="0 0 400 170" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-      <circle cx={cx + 120 * flip > 360 ? 60 : 330} cy="42" r="18" fill="var(--sand)" opacity="0.7" />
-      <path d="M0 118 C60 108 110 126 170 116 S290 106 400 118 V170 H0Z" fill="var(--sea-soft)" />
-      <ellipse cx={cx} cy="118" rx="78" ry="16" fill="var(--sand)" />
-      <path d={`M${cx - 4} 114 C${cx - 6} 90 ${cx} 70 ${cx + 10 * flip} 52`} stroke="#7a5532" strokeWidth="6" fill="none" strokeLinecap="round" />
-      <g fill="var(--palm)" transform={`translate(${cx + 10 * flip} 52) scale(${flip} 1)`}>
-        <path d="M0 0 C-16 -9 -32 -5 -42 8 C-26 2 -13 3 0 0Z" />
-        <path d="M0 0 C13 -12 32 -11 42 0 C28 -3 14 -2 0 0Z" />
-        <path d="M0 0 C-2 -16 6 -27 18 -31 C10 -20 6 -11 0 0Z" />
-        <path d="M0 0 C-11 -14 -24 -17 -35 -13 C-21 -11 -10 -7 0 0Z" />
+      <g fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.2">
+        <line x1="0" y1="124" x2="400" y2="124" opacity="0.45" />
+        <path d={`M${far - 22} 124 C${far - 10} 117 ${far + 8} 117 ${far + 22} 124`} opacity="0.35" fill="var(--fill)" />
+        <path d={`M${cx - 74} 124 C${cx - 40} 104 ${cx + 30} 101 ${cx + 78} 124`} fill="var(--fill)" />
+        <path d={`M${cx - 6 * f} 112 C${cx - 2 * f} 96 ${cx + 6 * f} 80 ${top.x} ${top.y}`} />
+        <g transform={`translate(${top.x} ${top.y}) scale(${f} 1)`}>
+          <path d="M0 0 C-12 -6 -26 -2 -34 9" />
+          <path d="M0 0 C-14 -14 -30 -14 -38 -6" />
+          <path d="M0 0 C-2 -14 6 -24 16 -27" />
+          <path d="M0 0 C12 -10 28 -9 36 0" />
+          <path d="M0 0 C12 -2 24 6 28 16" />
+        </g>
+        <g opacity="0.3">
+          <line x1={cx - 110} y1="138" x2={cx - 80} y2="138" />
+          <line x1={cx + 70} y1="146" x2={cx + 110} y2="146" />
+          <line x1={cx - 30} y1="154" x2={cx + 4} y2="154" />
+        </g>
       </g>
-      <path d="M30 140 C70 134 100 146 140 140 M250 146 C290 140 320 152 370 144" stroke="var(--sea)" strokeWidth="3" fill="none" strokeLinecap="round" opacity="0.5" />
     </svg>
   );
 }

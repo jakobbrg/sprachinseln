@@ -74,7 +74,7 @@ export interface AppData {
 
 export const defaultSettings: Settings = {
   setupDone: false,
-  provider: "claude-cli",
+  provider: "openai-api",
   nativeLanguage: "Deutsch",
   nativeCode: "de",
   claudeBin: "",
@@ -83,8 +83,8 @@ export const defaultSettings: Settings = {
   anthropicKey: "",
   anthropicModel: "claude-opus-5-5",
   openaiKey: "",
-  openaiModel: "gpt-5",
-  tts: "system",
+  openaiModel: "",
+  tts: "openai",
   openaiVoice: "coral",
 };
 

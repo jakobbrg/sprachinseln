@@ -7,6 +7,7 @@
 import type { Sentence, Settings, Sheet, TtsEngine } from "./types";
 import { audioUrl, isTauri, storeAudio, systemSay, systemVoices, type SystemVoice } from "./platform";
 import { preferredLocale } from "./languages";
+import { openaiError } from "./llm";
 
 let os = "browser";
 export const setOs = (name: string) => (os = name);
@@ -47,7 +48,7 @@ export async function generateAudio(s: Settings, sheet: Sheet, sentence: Sentenc
   if (engine === "openai") {
     const res = await fetch("https://api.openai.com/v1/audio/speech", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.openaiKey}` },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.openaiKey.trim()}` },
       body: JSON.stringify({
         model: "gpt-4o-mini-tts",
         voice: s.openaiVoice || "coral",
@@ -56,7 +57,7 @@ export async function generateAudio(s: Settings, sheet: Sheet, sentence: Sentenc
         response_format: "mp3",
       }),
     });
-    if (!res.ok) throw new Error(`OpenAI-Sprachausgabe: ${res.status} ${await res.text()}`);
+    if (!res.ok) throw await openaiError(res);
     const name = `${sheet.id}_${sentence.id}.mp3`;
     await storeAudio(name, await res.arrayBuffer());
     return name;

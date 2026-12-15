@@ -3,6 +3,7 @@ import type { Settings } from "../types";
 import { PROVIDERS, complete } from "../llm";
 import { LANGUAGES } from "../languages";
 import { checkCli, dataLocation, isTauri, osName } from "../platform";
+import OpenAIKey from "./OpenAIKey";
 
 const OPENAI_VOICES = ["coral", "alloy", "ash", "ballad", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"];
 
@@ -108,14 +109,7 @@ export default function SettingsForm({
         )}
         {value.provider === "openai-api" && (
           <div className="provider-help">
-            <label>
-              OpenAI API-Schlüssel
-              <input type="password" value={value.openaiKey} onChange={(e) => set("openaiKey", e.target.value)} placeholder="sk-…" />
-            </label>
-            <label>
-              Modell
-              <input value={value.openaiModel} onChange={(e) => set("openaiModel", e.target.value)} />
-            </label>
+            <OpenAIKey value={value} onChange={onChange} />
           </div>
         )}
         <div className="test-row">
@@ -146,17 +140,17 @@ export default function SettingsForm({
       <section>
         <h3>Aussprache</h3>
         <div className="radio-list">
+          <label>
+            <input type="radio" checked={value.tts === "openai"} onChange={() => set("tts", "openai")} />
+            <span>
+              <b>OpenAI-Stimmen</b> – sehr natürlich, als MP3 gespeichert, läuft über denselben OpenAI API-Schlüssel (geringe Kosten pro Satz).
+            </span>
+          </label>
           <label className={!macSystem ? "muted" : ""}>
             <input type="radio" checked={value.tts === "system"} disabled={!macSystem} onChange={() => set("tts", "system")} />
             <span>
               <b>Systemstimmen von macOS</b> – kostenlos, offline, als Audiodatei gespeichert.
               <small> Tipp: Unter Systemeinstellungen → Bedienungshilfen → Gesprochene Inhalte → Systemstimme → Stimmen verwalten „Premium“-Stimmen laden – die klingen fast menschlich.</small>
-            </span>
-          </label>
-          <label>
-            <input type="radio" checked={value.tts === "openai"} onChange={() => set("tts", "openai")} />
-            <span>
-              <b>OpenAI-Stimmen</b> – sehr natürlich, als MP3 gespeichert, braucht einen OpenAI API-Schlüssel (wenige Cent pro Insel).
             </span>
           </label>
           <label>

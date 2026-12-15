@@ -10,11 +10,53 @@ import type { ChatMsg, Settings } from "./types";
 import { runCli } from "./platform";
 
 export const PROVIDERS: { id: Settings["provider"]; title: string; sub: string; desktopOnly?: boolean }[] = [
-  { id: "claude-cli", title: "Claude-Abo", sub: "über die Claude Code App (claude)", desktopOnly: true },
-  { id: "codex-cli", title: "ChatGPT-Abo", sub: "über die Codex App (codex)", desktopOnly: true },
+  { id: "openai-api", title: "OpenAI API-Schlüssel", sub: "empfohlen · bezahlt pro Nutzung" },
   { id: "anthropic-api", title: "Anthropic API-Schlüssel", sub: "bezahlt pro Nutzung" },
-  { id: "openai-api", title: "OpenAI API-Schlüssel", sub: "bezahlt pro Nutzung" },
+  { id: "claude-cli", title: "Claude-Abo", sub: "über Claude Code (claude)", desktopOnly: true },
+  { id: "codex-cli", title: "ChatGPT-Abo", sub: "über Codex (codex)", desktopOnly: true },
 ];
+
+const OPENAI = "https://api.openai.com/v1";
+
+/** Verständliche Fehlermeldung für typische OpenAI-Antworten */
+export async function openaiError(res: Response): Promise<Error> {
+  let msg = "";
+  try {
+    msg = (await res.json())?.error?.message ?? "";
+  } catch {
+    /* kein JSON */
+  }
+  if (res.status === 401) return new Error("Der OpenAI API-Schlüssel ist ungültig. Bitte prüfe ihn in den Einstellungen.");
+  if (res.status === 429)
+    return new Error(
+      /quota|billing|credit/i.test(msg)
+        ? "Dein OpenAI-Konto hat kein Guthaben mehr. Lade unter platform.openai.com → Billing Guthaben auf."
+        : "OpenAI meldet zu viele Anfragen gleichzeitig. Bitte kurz warten und erneut versuchen.",
+    );
+  if (res.status === 404 && /model/i.test(msg))
+    return new Error(`Das Modell ist für deinen Schlüssel nicht verfügbar. Wähle in den Einstellungen ein anderes. (${msg})`);
+  return new Error(msg || `OpenAI-Fehler ${res.status}`);
+}
+
+/** Modelle, die sich zum Schreiben eignen, in Reihenfolge der Empfehlung */
+const PREFERRED = [/^gpt-5\.\d+$/, /^gpt-5$/, /^gpt-5\.\d+-mini$/, /^gpt-5-mini$/, /^gpt-4\.1$/, /^gpt-4o$/];
+
+export function isChatModel(id: string): boolean {
+  return /^(gpt-|o\d|chatgpt-)/.test(id) && !/(audio|realtime|tts|transcribe|image|search|embedding|instruct|codex|-\d{4}-\d{2}-\d{2}$)/.test(id);
+}
+
+/** Prüft den Schlüssel und liefert die nutzbaren Modelle (beste zuerst). */
+export async function openaiModels(key: string): Promise<string[]> {
+  const res = await fetch(`${OPENAI}/models`, { headers: { Authorization: `Bearer ${key.trim()}` } });
+  if (!res.ok) throw await openaiError(res);
+  const ids: string[] = ((await res.json()).data ?? []).map((m: { id: string }) => m.id).filter(isChatModel);
+  const rank = (id: string) => {
+    const i = PREFERRED.findIndex((r) => r.test(id));
+    return i < 0 ? 99 : i;
+  };
+  // Innerhalb gleicher Stufe die neueste Version zuerst (z. B. gpt-5.2 vor gpt-5.1)
+  return ids.sort((a, b) => rank(a) - rank(b) || b.localeCompare(a, "en", { numeric: true }));
+}
 
 /** Gesprächsverlauf als Text für CLIs, die nur einen einzelnen Prompt annehmen */
 function transcript(messages: ChatMsg[]): string {
@@ -62,17 +104,21 @@ async function anthropic(s: Settings, system: string, messages: ChatMsg[]): Prom
 
 async function openai(s: Settings, system: string, messages: ChatMsg[]): Promise<string> {
   if (!s.openaiKey) throw new Error("Bitte in den Einstellungen einen OpenAI API-Schlüssel eintragen.");
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+  const res = await fetch(`${OPENAI}/chat/completions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.openaiKey}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.openaiKey.trim()}` },
     body: JSON.stringify({
       model: s.openaiModel || "gpt-5",
       messages: [{ role: "system", content: system }, ...messages],
     }),
   });
+  if (!res.ok) throw await openaiError(res);
   const json = await res.json();
-  if (!res.ok) throw new Error(json?.error?.message ?? `OpenAI-Fehler ${res.status}`);
-  return String(json.choices?.[0]?.message?.content ?? "").trim();
+  const choice = json.choices?.[0];
+  if (choice?.message?.refusal) throw new Error("Die KI hat diese Anfrage abgelehnt.");
+  const text = String(choice?.message?.content ?? "").trim();
+  if (!text) throw new Error("OpenAI hat eine leere Antwort geschickt. Bitte erneut versuchen.");
+  return text;
 }
 
 /** Holt das erste JSON-Objekt/-Array aus einer KI-Antwort (auch mit ```-Blöcken drumherum). */
