@@ -6,9 +6,9 @@
 
 ### Mac
 
-1. Go to the **[latest release](https://github.com/jakobbrg/sprachinseln/releases/latest)** and download **`Sprachinseln-Mac.zip`** (works on Intel and Apple Silicon).
-2. Double-click the ZIP to unpack it, then drag **Sprachinseln** into your **Applications** folder. Don't run it from Downloads: there, automatic updates can't install.
-3. Open the app.
+1. Go to the **[latest release](https://github.com/jakobbrg/sprachinseln/releases/latest)** and download the file ending in **`_universal.dmg`** (works on Intel and Apple Silicon).
+2. Double-click the DMG. In the window that opens, drag **Sprachinseln** into the **Applications** folder. Don't run it from Downloads: there, automatic updates can't install.
+3. Open Sprachinseln from your Applications folder.
 
 **“Apple could not verify Sprachinseln …” or “unidentified developer”?**
 That is normal. The app is free and open source, so it is not registered with Apple (that costs money). To allow it once:
