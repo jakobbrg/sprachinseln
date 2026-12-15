@@ -1,0 +1,27 @@
+# Startet einen fehlgeschlagenen oder abgebrochenen Release-Lauf neu,
+# typischerweise wenn der Mac-Job bei GitHub keinen Rechner bekommen hat.
+# Nur die fehlgeschlagenen Jobs (und das Veröffentlichen) laufen erneut;
+# release.yml nimmt ab dem 2. Versuch einen anderen Mac-Rechnertyp.
+name: Release retry
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
+      && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fehlgeschlagene Jobs neu starten
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "Versuch ${{ github.event.workflow_run.run_attempt }} ist gescheitert, starte neu …"
+          gh run rerun ${{ github.event.workflow_run.id }} --failed --repo "$GITHUB_REPOSITORY"

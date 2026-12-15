@@ -1,5 +1,13 @@
 # Baut bei jedem Tag "v*" (z. B. v0.2.0) die Mac-App (universal) und Windows,
 # signiert die Update-Pakete und legt einen GitHub-Release mit latest.json an.
+#
+# Robustheit:
+#  - Der Release entsteht zuerst als Entwurf und wird erst veröffentlicht, wenn
+#    Mac UND Windows fertig sind. Nutzer sehen nie einen halben Release.
+#  - Bekommt der Mac-Job keinen Rechner (GitHub-Kapazität), startet
+#    release-retry.yml die fehlgeschlagenen Jobs neu; ab dem 2. Versuch auf einem
+#    anderen Mac-Rechnertyp.
+#
 # Benötigte Repository-Secrets:
 #   TAURI_SIGNING_PRIVATE_KEY           Inhalt von ~/.tauri/sprachinseln.key
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  leer lassen, solange der Schlüssel kein Passwort hat
@@ -19,22 +27,28 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          - os: mac
             args: --target universal-apple-darwin
-          - platform: windows-latest
+          - os: windows
             args: ""
-    runs-on: ${{ matrix.platform }}
+    # Mac: 1. Versuch Apple Silicon, danach Intel (baut dank Cross-Compile trotzdem universal),
+    # ab dem 3. Versuch wieder Apple Silicon in der älteren Variante.
+    runs-on: >-
+      ${{ matrix.os == 'windows' && 'windows-latest'
+      || (github.run_attempt == '1' && 'macos-latest'
+      || (github.run_attempt == '2' && 'macos-15-intel' || 'macos-14')) }}
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.os == 'mac' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: swatinem/rust-cache@v2
         with:
@@ -51,7 +65,21 @@ jobs:
           tagName: v__VERSION__
           releaseName: Sprachinseln v__VERSION__
           releaseBody: "New version. The app offers this update on its next start. New here? See the download guide: https://github.com/jakobbrg/sprachinseln#download-english"
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
           args: ${{ matrix.args }}
+
+  # Erst wenn beide Builds geklappt haben: Entwurf veröffentlichen und als "Latest" markieren
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          echo "Veröffentlicht: v$VERSION"
