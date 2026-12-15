@@ -341,3 +341,7 @@ pre { background: var(--fill); border: 1px solid var(--line); padding: 0.8rem 1r
   border: 1px solid var(--ink); border-radius: var(--radius); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
 }
 .update-banner .btn { padding: 0.45rem 0.9rem; }
+.chat-input textarea.live { border-color: var(--ink); }
+.mic-btn { transition: box-shadow 0.08s linear; }
+.mic-btn.rec { animation: none; }
+.mic-dots { letter-spacing: 0.1em; }

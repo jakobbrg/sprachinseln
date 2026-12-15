@@ -55,25 +55,65 @@ export async function startRecording(): Promise<Recording> {
 
 const extFor = (type: string) => (type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : type.includes("wav") ? "wav" : "webm");
 
-/** Wandelt eine Aufnahme in Text um. `lang` (z. B. "de") verbessert die Erkennung. */
-export async function transcribe(s: Settings, audio: Blob, lang?: string): Promise<string> {
+/** Liest einen gestreamten Transkriptions-Antwortkörper (Server-Sent Events) und meldet Zwischenstände */
+async function readStream(res: Response, onText: (text: string) => void): Promise<string> {
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let rest = "";
+  let text = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    rest += dec.decode(value, { stream: true });
+    const lines = rest.split("\n");
+    rest = lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === "[DONE]") continue;
+      try {
+        const ev = JSON.parse(data);
+        if (ev.type === "transcript.text.delta" && ev.delta) {
+          text += ev.delta;
+          onText(text.trim());
+        } else if (ev.type === "transcript.text.done" && typeof ev.text === "string") {
+          text = ev.text;
+          onText(text.trim());
+        }
+      } catch {
+        /* unvollständige Zeile */
+      }
+    }
+  }
+  return text.trim();
+}
+
+/**
+ * Wandelt eine fertige Aufnahme in Text um. Bevorzugt `gpt-transcribe` (aktuelles Modell, Text kommt gestreamt);
+ * ältere Modelle nur als Ersatz, falls das Konto das neue nicht hat.
+ * `lang` (z. B. "de") verbessert die Erkennung, `onText` zeigt Zwischenstände an.
+ */
+export async function transcribe(s: Settings, audio: Blob, lang?: string, onText?: (text: string) => void): Promise<string> {
   if (audio.size < 1500) return ""; // zu kurz, nichts gesagt
-  const models = [...new Set([s.openaiSttModel || "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"])];
+  const models = [...new Set(["gpt-transcribe", s.openaiSttModel, "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"].filter(Boolean))];
   let lastErr: Error | null = null;
   for (const model of models) {
+    const stream = !!onText && model !== "whisper-1";
     const form = new FormData();
     form.append("file", audio, `speech.${extFor(audio.type)}`);
     form.append("model", model);
-    if (lang) form.append("language", lang);
+    // gpt-transcribe erkennt die Sprache selbst; die älteren Modelle bekommen einen Hinweis
+    if (lang && model !== "gpt-transcribe") form.append("language", lang);
+    if (stream) form.append("stream", "true");
     const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
       method: "POST",
       headers: authHeader(s.openaiKey),
       body: form,
     });
-    if (res.ok) return String((await res.json()).text ?? "").trim();
+    if (res.ok) return stream ? readStream(res, onText!) : String((await res.json()).text ?? "").trim();
     lastErr = await openaiError(res.clone());
-    // Modell nicht verfügbar → das nächste probieren
-    if (res.status === 404 || (res.status === 400 && /model/i.test(lastErr.message))) continue;
+    // Modell nicht verfügbar oder Parameter unbekannt → das nächste probieren
+    if (res.status === 404 || (res.status === 400 && /model|language|stream/i.test(lastErr.message))) continue;
     throw lastErr;
   }
   throw lastErr ?? new Error(t().micFailed);

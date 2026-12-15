@@ -47,6 +47,7 @@ export default function Interview({
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [finished, setFinished] = useState(false);
+  const finishedRef = useRef(false);
   const [error, setError] = useState("");
   const [progress, setProgress] = useState({ done: 0, total: 0, label: "" });
   const listRef = useRef<HTMLDivElement>(null);
@@ -80,6 +81,15 @@ export default function Interview({
   useEffect(() => () => stopSpeaking(), []);
   const readAloud = (text: string) =>
     speakText(s, text, s.nativeCode, s.nativeLanguage).catch((e) => setMic({ msg: String(e).replace(/^Error: /, ""), bad: true }));
+  // Live-Mitschrift: Text, der vor dem Sprechen schon im Feld stand, bleibt erhalten
+  const baseRef = useRef("");
+  const inputValRef = useRef("");
+  inputValRef.current = input;
+  const [micState, setMicState] = useState<"idle" | "recording" | "finishing">("idle");
+  const join = (a: string, b: string) => (a.trim() && b ? `${a.trim()} ${b}` : a.trim() || b);
+  // Gesprächsmodus: wer per Sprache antwortet, kann freihändig weitersprechen
+  const spokenRef = useRef(false);
+  const [listen, setListen] = useState(0);
   const toggleVoice = (on: boolean) => {
     setVoice(on);
     if (!on) stopSpeaking();
@@ -94,9 +104,15 @@ export default function Interview({
       if (reply.includes(DONE_MARK)) {
         reply = reply.replace(DONE_MARK, "").trim();
         setFinished(true);
+        finishedRef.current = true;
       }
       setMessages([...history, { role: "assistant", content: reply }]);
-      if (voiceRef.current) readAloud(reply);
+      const done = finishedRef.current;
+      if (voiceRef.current)
+        readAloud(reply).then(() => {
+          // Nach dem Vorlesen gleich wieder zuhören – wie in einem echten Gespräch
+          if (voiceRef.current && spokenRef.current && !done) setListen((n) => n + 1);
+        });
     } catch (e) {
       setError(String(e).replace(/^Error: /, ""));
     } finally {
@@ -110,6 +126,7 @@ export default function Interview({
   };
 
   const send = (spoken?: string) => {
+    spokenRef.current = spoken !== undefined;
     const text = (spoken ?? input).trim();
     if (!text || busy) return;
     stopSpeaking();
@@ -308,6 +325,7 @@ export default function Interview({
               <textarea
                 ref={inputRef}
                 rows={2}
+                className={micState === "recording" ? "live" : ""}
                 value={input}
                 placeholder={finished ? t().addMore : t().yourAnswer}
                 onChange={(e) => setInput(e.target.value)}
@@ -324,8 +342,19 @@ export default function Interview({
                   settings={s}
                   lang={s.nativeCode}
                   disabled={busy}
+                  autoSend={voice}
+                  listenSignal={listen}
+                  onState={(st) => {
+                    if (st === "recording") baseRef.current = inputValRef.current;
+                    setMicState(st);
+                  }}
                   onStatus={(msg, bad) => setMic({ msg, bad })}
-                  onText={(text) => (voiceRef.current ? send(text) : setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text)))}
+                  onLive={(text) => setInput(join(baseRef.current, text))}
+                  onText={(text) => {
+                    const full = join(baseRef.current, text);
+                    if (voiceRef.current) send(full);
+                    else setInput(full);
+                  }}
                 />
               )}
               <button className="btn" onClick={() => send()} disabled={busy || !input.trim()}>
