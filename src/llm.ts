@@ -265,6 +265,161 @@ async function openai(s: Settings, system: string, messages: ChatMsg[]): Promise
   return text;
 }
 
+/** Liest einen SSE-Stream zeilenweise und liefert jedes JSON-Objekt nach `data:`. */
+async function readSse(res: Response, onEvent: (ev: unknown) => void, signal?: AbortSignal): Promise<void> {
+  const reader = res.body?.getReader();
+  if (!reader) return;
+  const dec = new TextDecoder();
+  let buf = "";
+  try {
+    for (;;) {
+      if (signal?.aborted) break;
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop() ?? "";
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try {
+          onEvent(JSON.parse(payload));
+        } catch {
+          /* unvollständige Zeile */
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/**
+ * Streamt die KI-Antwort Wort für Wort (SSE für Gemini, OpenAI & Anthropic; CLI als Ganzes)
+ * und unterstützt sofortigen Abbruch via AbortSignal (für flüssiges Unterbrechen).
+ */
+export async function completeStream(
+  s: Settings,
+  system: string,
+  messages: ChatMsg[],
+  onDelta: (delta: string, full: string) => void,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (s.provider === "gemini-api") {
+    const key = cleanGeminiKey(s.geminiKey);
+    if (!key) throw new Error(t().errNoGeminiKey);
+    const input = messages.map((m) => ({
+      type: m.role === "user" ? "user_input" : "model_output",
+      content: [{ type: "text", text: m.content }],
+    }));
+    const res = await fetch(GEMINI_INTERACTIONS, {
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": key,
+        "Api-Revision": GEMINI_API_REVISION,
+      },
+      body: JSON.stringify({
+        model: s.geminiModel || "gemini-4-hydrogen",
+        system_instruction: system,
+        store: false,
+        stream: true,
+        input,
+      }),
+    });
+    if (!res.ok) throw await geminiError(res);
+    let full = "";
+    await readSse(
+      res,
+      (ev) => {
+        const e = ev as { event_type?: string; delta?: { type?: string; text?: string } };
+        if (e.event_type === "step.delta" && e.delta?.type === "text" && e.delta.text) {
+          full += e.delta.text;
+          onDelta(e.delta.text, full);
+        }
+      },
+      signal,
+    );
+    if (signal?.aborted) return full.trim();
+    const out = full.trim();
+    if (!out) throw new Error(t().errEmpty);
+    return out;
+  }
+
+  if (s.provider === "openai-api") {
+    if (!s.openaiKey) throw new Error(t().errNoKey);
+    const res = await fetch(`${OPENAI}/chat/completions`, {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json", ...authHeader(s.openaiKey) },
+      body: JSON.stringify({
+        model: s.openaiModel || "gpt-5",
+        stream: true,
+        messages: [{ role: "system", content: system }, ...messages],
+      }),
+    });
+    if (!res.ok) throw await openaiError(res);
+    let full = "";
+    await readSse(
+      res,
+      (ev) => {
+        const e = ev as { choices?: { delta?: { content?: string; refusal?: string } }[] };
+        const piece = e.choices?.[0]?.delta?.content;
+        if (piece) {
+          full += piece;
+          onDelta(piece, full);
+        }
+      },
+      signal,
+    );
+    if (signal?.aborted) return full.trim();
+    const out = full.trim();
+    if (!out) throw new Error(t().errEmpty);
+    return out;
+  }
+
+  if (s.provider === "anthropic-api") {
+    if (!s.anthropicKey) throw new Error("Bitte in den Einstellungen einen Anthropic API-Schlüssel eintragen.");
+    const client = new Anthropic({ apiKey: s.anthropicKey, dangerouslyAllowBrowser: true });
+    const model = s.anthropicModel || "claude-opus-5-5";
+    const withFallback = /^claude-(opus-5|sonnet-5-5|fable-5)/.test(model);
+    const params = {
+      model,
+      max_tokens: 4096,
+      system,
+      messages,
+      stream: true,
+      output_config: { effort: "low" },
+      ...(withFallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : {}),
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const stream = (await client.beta.messages.create(params as any, { signal })) as unknown as AsyncIterable<{
+      type?: string;
+      delta?: { type?: string; text?: string };
+    }>;
+    let full = "";
+    for await (const ev of stream) {
+      if (signal?.aborted) break;
+      if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta" && ev.delta.text) {
+        full += ev.delta.text;
+        onDelta(ev.delta.text, full);
+      }
+    }
+    if (signal?.aborted) return full.trim();
+    const out = full.trim();
+    if (!out) throw new Error(t().errEmpty);
+    return out;
+  }
+
+  // CLI-Abos (claude / codex / agy): als Ganzes holen und in einem Rutsch liefern
+  const text = await complete(s, system, messages);
+  if (!signal?.aborted && text) onDelta(text, text);
+  return text;
+}
+
 /** Holt das erste JSON-Objekt/-Array aus einer KI-Antwort (auch mit ```-Blöcken drumherum). */
 export function extractJson<T>(text: string): T {
   const cleaned = text.replace(/```(?:json)?/g, "");

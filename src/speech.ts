@@ -13,10 +13,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { bufferToBase64, isTauri, osName } from "./platform";
 import { readVoiceBars } from "./stt";
 
+import { hasNativeSpeechRecognition } from "./liveSpeech";
+
 export const canTalk = (s: Settings) =>
-  (isTauri || !!s.openaiKey.trim() || !!cleanGeminiKey(s.geminiKey)) &&
+  (isTauri || hasNativeSpeechRecognition() || !!s.openaiKey.trim() || !!cleanGeminiKey(s.geminiKey)) &&
   typeof navigator !== "undefined" &&
-  !!navigator.mediaDevices?.getUserMedia;
+  (hasNativeSpeechRecognition() || !!navigator.mediaDevices?.getUserMedia);
 
 export type AudioLevelCb = (level: number, bars: number[]) => void;
 

@@ -170,13 +170,12 @@ export function ConversationDock({
           {mode === "voice" ? (
             <button
               type="button"
-              className={`conv-mic-main ${micActive ? "active" : "muted"} ${micBusy ? "busy" : ""}`}
+              className={`conv-mic-main ${micActive ? "active" : "muted"} ${micBusy && !micActive ? "working" : ""}`}
               onClick={onMicClick}
-              disabled={micBusy}
               aria-label={micLabel}
               title={micLabel}
             >
-              <MicIcon off={!micActive && !micBusy} size={26} />
+              <MicIcon off={!micActive} size={26} />
             </button>
           ) : (
             <div className="conv-mode-pill" role="tablist" aria-label={L.convTitleText}>

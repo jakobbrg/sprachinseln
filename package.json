@@ -1,6 +1,6 @@
 {
   "name": "sprachinseln",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Sprachinseln – Sprachen lernen mit 200 Sätzen, die nur von dir handeln.",
   "scripts": {
     "dev": "vite",

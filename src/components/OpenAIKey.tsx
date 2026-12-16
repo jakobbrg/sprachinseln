@@ -65,7 +65,7 @@ export default function OpenAIKey({
         </div>
       </label>
       {state.msg && <p className={`status ${state.ok ? "ok" : "bad"}`}>{state.ok ? `✓ ${t().keyWorks}` : state.msg}</p>}
-      {!state.msg && (
+      {!state.msg && !value.openaiKey.trim() && (
         <p className="hint small">{t().keyHint}</p>
       )}
       {models.length > 0 && (

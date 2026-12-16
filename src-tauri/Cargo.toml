@@ -1,6 +1,6 @@
 [package]
 name = "sprachinseln"
-version = "0.3.0"
+version = "0.3.1"
 description = "Sprachinseln – Sprachen lernen mit Sätzen, die nur von dir handeln"
 license = "MIT"
 edition = "2021"

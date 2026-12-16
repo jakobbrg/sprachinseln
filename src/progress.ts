@@ -22,60 +22,60 @@ export interface StageDef {
 
 export const STAGES: StageDef[] = [
   {
-    words: [2, 5],
+    words: [3, 7],
     cefr: "A1",
     target: 25,
     prompt:
-      "Ganz kurze Sätze und Ausrufe, wie man sie im echten Leben sofort braucht: „Ich bin Jakob.“, „Klingt gut!“, „Wo ist das?“. Gegenwart, die häufigsten Wörter überhaupt. Trotzdem echte gesprochene Sprache, keine Lehrbuchsätze wie „Das ist ein Tisch.“",
+      "Knappe, direkte Sätze und Reaktionen, wie Muttersprachler sie im echten Leben sofort sagen. Alle nötigen Zeitformen und echte Grammatik dürfen schon vorkommen – nichts künstlich zurückhalten, nur kompakt halten.",
   },
   {
-    words: [4, 8],
+    words: [5, 10],
     cefr: "A1+",
     target: 35,
     prompt:
-      "Kurze Alltagssätze und Fragen über das eigene Leben. Typische Gesprächsfloskeln, Füllwörter und kurze Reaktionen („Ach echt?“, „Keine Ahnung.“), wie Muttersprachler sie wirklich benutzen.",
+      "Lebendige Alltagssätze und Fragen über das eigene Leben. Gegenwart, Vergangenheit und Zukunft frei gemischt, mit typischen Gesprächsfloskeln, Füllwörtern und echten Verkürzungen.",
   },
   {
-    words: [6, 11],
+    words: [7, 13],
     cefr: "A2",
     target: 45,
     prompt:
-      "Vom Alltag erzählen: Vergangenheit und Zukunft mischen, Sätze mit und/aber/weil/wenn verbinden, Gewohnheiten, kleine Erlebnisse. Umgangssprache, Verkürzungen und Satzmelodie des echten Sprechens.",
+      "Aus dem Alltag erzählen: Sätze mit weil/aber/wenn/obwohl verbinden, Erlebnisse, Pläne und Gewohnheiten mit natürlicher Grammatik, beliebigen Zeitformen und echtem Sprechrhythmus.",
   },
   {
-    words: [8, 14],
+    words: [9, 16],
     cefr: "A2+/B1",
     target: 55,
     prompt:
-      "Echte Gespräche: Meinungen, Gefühle, Nachfragen, Widersprechen, Höflichkeit und Smalltalk. Auch kurze Zwei-Personen-Wechsel in einem Satzpaar („– … – …“). Häufige Redewendungen dürfen schon vorkommen.",
+      "Echte Gespräche: Meinungen, Gefühle, Nachfragen, Widersprechen, Smalltalk und klare Begründungen. Natürliche Redewendungen, verschiedene Zeiten und Modi ohne Vereinfachung.",
   },
   {
-    words: [10, 18],
+    words: [12, 21],
     cefr: "B1",
     target: 65,
     prompt:
-      "Geschichten und Erklärungen: Nebensätze, Relativsätze, Bedingungen, indirekte Rede, Anekdoten aus dem Leben der Person. Natürliches Erzähltempo mit Übergängen wie „und dann“, „also“, „jedenfalls“.",
+      "Längere Geschichten und Erklärungen: echte Nebensätze, Relativsätze, Bedingungen (Konjunktiv/Konditional), indirekte Rede und Anekdoten im natürlichen Erzählfluss mit Übergängen.",
   },
   {
-    words: [12, 22],
+    words: [15, 26],
     cefr: "B2",
     target: 75,
     prompt:
-      "Natürlich klingen: Redewendungen, Slang, Ironie, Abschwächungen, Füllwörter, regionale Färbung, schnelle verkürzte Formen. So, wie Leute in Serien, Podcasts und unter Freunden reden.",
+      "Komplex und natürlich klingen: mehrteilige Sätze mit Nebensätzen, Redewendungen, Ironie, Abschwächungen, Füllwörtern und schnellen umgangssprachlichen Formen wie in Serien, Podcasts und unter Freunden.",
   },
   {
-    words: [15, 28],
+    words: [18, 32],
     cefr: "C1",
     target: 85,
     prompt:
-      "Diskutieren und überzeugen: hypothetische Fälle, Nuancen, Einschränkungen, Argumentieren, abstrakte Themen aus Arbeit und Gesellschaft, die die Person betreffen. Unterschiedliche Register (locker vs. formell).",
+      "Anspruchsvoll diskutieren und differenzieren: lange, flüssig verbundene Sätze, hypothetische Szenarien, feine Nuancen, Einschränkungen, Argumentationen und wechselnde Register (locker vs. präzise).",
   },
   {
-    words: [18, 35],
+    words: [22, 40],
     cefr: "C2",
     target: 95,
     prompt:
-      "Wie ein Muttersprachler: lange, verschachtelte, aber gesprochene Sätze, Wortspiele, kulturelle Anspielungen, feine Bedeutungsunterschiede, spontane Satzabbrüche und Neuansätze, Humor.",
+      "Wie ein Muttersprachler auf vollem Niveau: lange, mehrteilige und stilistisch reiche gesprochene Sätze, feine Bedeutungsnuancen, Humor, kulturelle Anspielungen und komplexe Gedankengänge.",
   },
 ];
 
@@ -205,12 +205,27 @@ export function computeProgress(sheet: Sheet): Progress {
   };
 }
 
-/** Stufen für die Teile eines neuen Abschnitts: aktuelle Stufe festigen, dann eine darüber strecken */
-export function stagesForBatches(current: number, parts: number): number[] {
-  if (parts <= 1) return [current];
-  const up = Math.min(MAX_STAGE, current + 1);
+/**
+ * Mindeststufe aus der bereits gelernten Satzmenge:
+ * Auch wenn jemand nicht jedes Mal jede Ampel anklickt, werden Sätze ab 200 → 500 → 800 Sätzen
+ * spürbar länger und komplexer, damit echtes Eintauchen entsteht.
+ */
+export function volumeStage(existingCount: number): number {
+  if (existingCount >= 800) return 7;
+  if (existingCount >= 650) return 6;
+  if (existingCount >= 500) return 5;
+  if (existingCount >= 350) return 4;
+  if (existingCount >= 200) return 3;
+  return 1;
+}
+
+/** Stufen für die Teile eines neuen Abschnitts: aktuelle Stufe (oder Volumen-Stufe) festigen, dann darüber strecken */
+export function stagesForBatches(current: number, parts: number, existingCount = 0): number[] {
+  const start = Math.min(MAX_STAGE, Math.max(current, volumeStage(existingCount)));
+  if (parts <= 1) return [start];
+  const up = Math.min(MAX_STAGE, start + 1);
   const half = Math.ceil(parts / 2);
-  return Array.from({ length: parts }, (_, i) => (i < half ? current : up));
+  return Array.from({ length: parts }, (_, i) => (i < half ? start : up));
 }
 
 const today = () => new Date().toISOString().slice(0, 10);

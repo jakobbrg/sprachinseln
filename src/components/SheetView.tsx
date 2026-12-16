@@ -22,6 +22,7 @@ import { t, sectionLabel } from "../i18n";
 import type { AudioProgress } from "../App";
 import Tutor from "./Tutor";
 import ProgressPanel, { LevelUp } from "./ProgressPanel";
+import SwipeSentenceRow from "./SwipeSentenceRow";
 import { computeProgress, withHistory } from "../progress";
 
 const RATES = [0.5, 0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5];
@@ -64,6 +65,9 @@ export default function SheetView({
   const [menu, setMenu] = useState(false);
   const [voices, setVoices] = useState<SystemVoice[]>([]);
   const [question, setQuestion] = useState<string | null>(null);
+  const [view, setView] = useState<"active" | "archive">("active");
+  const [toast, setToast] = useState<{ id: string; archived: boolean } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -77,6 +81,8 @@ export default function SheetView({
   const engine = effectiveEngine(data.settings);
   const langName = langLabel(sheet.langCode, sheet.language);
   const all = allSentences(sheet);
+  const activeCount = useMemo(() => all.filter((s) => !s.archived).length, [all]);
+  const archivedCount = all.length - activeCount;
   const counts = useMemo(() => {
     const c = [0, 0, 0, 0];
     all.forEach((s) => c[s.rating]++);
@@ -85,7 +91,15 @@ export default function SheetView({
 
   useEffect(() => {
     window.scrollTo(0, 0);
+    setView("active");
+    setToast(null);
   }, [sheet.id]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   // Exakte Höhe der fixierten Kopfzeile messen, damit die Abspielleiste nie abgeschnitten wird
   useEffect(() => {
@@ -141,10 +155,11 @@ export default function SheetView({
 
   const listFor = (sc: string): Sentence[] => {
     const sh = sheetRef.current;
-    if (sc === "all") return allSentences(sh);
-    if (sc === "open") return allSentences(sh).filter((s) => s.rating !== 3);
-    if (sc === "red") return allSentences(sh).filter((s) => s.rating === 1);
-    return sh.sections.find((x) => x.id === sc)?.sentences ?? [];
+    const pool = allSentences(sh).filter((s) => (view === "archive" ? !!s.archived : !s.archived));
+    if (sc === "all") return pool;
+    if (sc === "open") return pool.filter((s) => s.rating !== 3);
+    if (sc === "red") return pool.filter((s) => s.rating === 1);
+    return (sh.sections.find((x) => x.id === sc)?.sentences ?? []).filter((s) => (view === "archive" ? !!s.archived : !s.archived));
   };
 
   const playAll = async (sc: string) => {
@@ -183,6 +198,22 @@ export default function SheetView({
         withHistory,
       ),
     );
+
+  const setArchived = (id: string, archived: boolean, showUndo = true) => {
+    if (current === id) {
+      stopPlayback();
+      setCurrent(null);
+      setRunningScope(null);
+    }
+    update((d) => mapSentence(d, sheet.id, id, (x) => ({ ...x, archived: archived || undefined })));
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    if (showUndo) {
+      setToast({ id, archived });
+      toastTimerRef.current = window.setTimeout(() => setToast(null), 4000);
+    } else {
+      setToast(null);
+    }
+  };
 
   const progress = computeProgress(sheet);
   const dismissLevelUp = () => update((d) => mapSheet(d, sheet.id, (sh) => ({ ...sh, stageSeen: progress.current })));
@@ -273,9 +304,13 @@ export default function SheetView({
           <h1>{lang?.endonym ?? sheet.language}</h1>
           <span>
             <span className="label-desktop">{langName} · </span>
-            {all.length} {tr.sentences} · <i className="dot g" /> {counts[3]} <i className="dot y" /> {counts[2]} <i className="dot r" /> {counts[1]}
-            {" "}
-            · <b>{progress.percent} %</b>
+            {all.length} {tr.sentences}
+            <span className="label-desktop">
+              {" "}
+              · <i className="dot g" /> {counts[3]} <i className="dot y" /> {counts[2]} <i className="dot r" /> {counts[1]}
+            </span>
+            {" · "}
+            <b>{progress.percent} %</b>
           </span>
         </div>
         <div className="sheet-actions">
@@ -355,11 +390,12 @@ export default function SheetView({
               <option value="all">{tr.allSentences}</option>
               <option value="open">{tr.notGreen}</option>
               <option value="red">{tr.onlyRed}</option>
-              {sheet.sections.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {sectionLabel(s.title)}
-                </option>
-              ))}
+              {sheet.sections.length > 1 &&
+                sheet.sections.map((s, idx) => (
+                  <option key={s.id} value={s.id}>
+                    {sectionLabel(s.title, idx === 0)}
+                  </option>
+                ))}
             </select>
           </label>
           <label className="pb-tempo">
@@ -401,101 +437,153 @@ export default function SheetView({
       </div>
 
       <div className="table-wrap">
-        <table className="sentences">
-          <colgroup>
-            <col className="c-no" />
-            <col className="c-audio" />
-            <col className="c-target" />
-            <col className="c-native" />
-            <col className="c-ampel" />
-            <col className="c-ask" />
-          </colgroup>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>{tr.audio}</th>
-              <th>{langName}</th>
-              <th>{langLabel(data.settings.nativeCode, data.settings.nativeLanguage)}</th>
-              <th>{tr.howWellCol}</th>
-              <th />
-            </tr>
-          </thead>
-          {sheet.sections.map((sec) => (
-            <tbody key={sec.id}>
-              <tr className="section-row">
-                <td colSpan={6}>
-                  <div className="section-head">
-                    <h2>{sectionLabel(sec.title)}</h2>
-                    <span>{sec.sentences.length} {tr.sentences}</span>
-                    <button className={`btn ghost small ${runningScope === sec.id ? "on" : ""}`} onClick={() => playAll(sec.id)}>
-                      {runningScope === sec.id ? tr.stop : tr.playSection}
-                    </button>
-                  </div>
-                </td>
-              </tr>
-              {sec.sentences.map((s) => {
-                rowNo++;
-                const hidden = hideNative && !revealed.has(s.id);
-                return (
-                  <tr key={s.id} id={`row-${s.id}`} className={`sentence-row ${current === s.id ? "current" : ""} r${s.rating}`}>
-                    <td className="no td-no">{rowNo}</td>
-                    <td className="td-audio">
-                      <button
-                        className={`audio-btn ${current === s.id ? "on" : ""} ${!s.audio && engine !== "browser" ? "pending" : ""}`}
-                        onClick={() => (current === s.id && !runningScope ? (stopPlayback(), setCurrent(null)) : playOne(s))}
-                        aria-label={tr.listenAria}
-                        title={s.audio || engine === "browser" ? tr.listen : tr.listenLater}
-                      >
-                        {current === s.id ? "❚❚" : "▶"}
-                      </button>
-                    </td>
-                    <td className="target td-target" lang={sheet.langCode}>
-                      {s.target}
-                      {s.romanized && <small className="roman">{s.romanized}</small>}
-                    </td>
-                    <td
-                      className={`native td-native ${hidden ? "veiled" : ""}`}
-                      onClick={() => hidden && setRevealed((r) => new Set(r).add(s.id))}
-                      title={hidden ? tr.reveal : undefined}
-                    >
-                      {s.native}
-                    </td>
-                    <td className="td-ampel">
-                      <div className="ampel" role="radiogroup" aria-label={tr.ratingGroup}>
-                        {([1, 2, 3] as Rating[]).map((r) => (
-                          <button
-                            key={r}
-                            role="radio"
-                            aria-checked={s.rating === r}
-                            className={`light l${r} ${s.rating === r ? "on" : ""}`}
-                            onClick={() => setRating(s, r)}
-                            title={RATING_LABEL[r]}
-                            aria-label={RATING_LABEL[r]}
-                          />
-                        ))}
-                      </div>
-                    </td>
-                    <td className="td-ask">
-                      <button
-                        className="ask-btn"
-                        title={tr.askTutor}
-                        onClick={() => setQuestion(tr.explainSentence(s.target, s.native))}
-                      >
-                        ?
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          ))}
-        </table>
-        <div className="sheet-end">
-          <button className="btn big" onClick={onAddSection}>
-            {tr.addSentences}
+        <div className="sheet-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "active"}
+            className={`sheet-tab ${view === "active" ? "active" : ""}`}
+            onClick={() => {
+              stopPlayback();
+              setRunningScope(null);
+              setCurrent(null);
+              setView("active");
+            }}
+          >
+            <span>{tr.myIslands}</span>
+            <span className="sheet-tab-count">{activeCount}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "archive"}
+            className={`sheet-tab ${view === "archive" ? "active" : ""}`}
+            onClick={() => {
+              stopPlayback();
+              setRunningScope(null);
+              setCurrent(null);
+              setView("archive");
+            }}
+          >
+            <span>{tr.archive}</span>
+            <span className="sheet-tab-count">{archivedCount}</span>
           </button>
         </div>
+
+        <div className="sentences-sheet">
+          <div className="sentences-head" aria-hidden="true">
+            <div className="cell">#</div>
+            <div className="cell">{tr.audio}</div>
+            <div className="cell">{langName}</div>
+            <div className="cell">{langLabel(data.settings.nativeCode, data.settings.nativeLanguage)}</div>
+            <div className="cell">{tr.howWellCol}</div>
+            <div className="cell" />
+          </div>
+
+          {view === "archive" ? (
+            archivedCount === 0 ? (
+              <div className="sheet-empty">{tr.archiveEmpty}</div>
+            ) : (
+              <div className="sheet-group">
+                {all
+                  .filter((s) => s.archived)
+                  .map((s) => {
+                    rowNo++;
+                    const hidden = hideNative && !revealed.has(s.id);
+                    return (
+                      <SwipeSentenceRow
+                        key={s.id}
+                        sentence={s}
+                        rowNo={rowNo}
+                        langCode={sheet.langCode}
+                        isCurrent={current === s.id}
+                        audioPending={!s.audio && engine !== "browser"}
+                        hiddenNative={hidden}
+                        archivedMode
+                        ratingLabels={RATING_LABEL}
+                        onPlay={() => (current === s.id && !runningScope ? (stopPlayback(), setCurrent(null)) : playOne(s))}
+                        onReveal={() => setRevealed((r) => new Set(r).add(s.id))}
+                        onRate={(r) => setRating(s, r)}
+                        onAsk={() => setQuestion(tr.explainSentence(s.target, s.native))}
+                        onToggleArchive={() => setArchived(s.id, false)}
+                      />
+                    );
+                  })}
+              </div>
+            )
+          ) : activeCount === 0 ? (
+            <div className="sheet-empty">{tr.allArchived}</div>
+          ) : (
+            sheet.sections.map((sec, idx) => {
+              const visible = sec.sentences.filter((s) => !s.archived);
+              if (visible.length === 0) return null;
+              return (
+                <div key={sec.id} className="sheet-group">
+                  {sheet.sections.length > 1 && (
+                    <div className="section-row">
+                      <div className="section-head">
+                        <h2>{sectionLabel(sec.title, idx === 0)}</h2>
+                        <span>
+                          {visible.length} {tr.sentences}
+                        </span>
+                        <button
+                          type="button"
+                          className={`btn ghost small section-play-btn ${runningScope === sec.id ? "on" : ""}`}
+                          onClick={() => playAll(sec.id)}
+                          aria-label={runningScope === sec.id ? tr.stop : tr.playSection}
+                          title={runningScope === sec.id ? tr.stop : tr.playSection}
+                        >
+                          <span className="label-desktop">{runningScope === sec.id ? tr.stop : tr.playSection}</span>
+                          <span className="label-mobile">{runningScope === sec.id ? "■" : "▶"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {visible.map((s) => {
+                    rowNo++;
+                    const hidden = hideNative && !revealed.has(s.id);
+                    return (
+                      <SwipeSentenceRow
+                        key={s.id}
+                        sentence={s}
+                        rowNo={rowNo}
+                        langCode={sheet.langCode}
+                        isCurrent={current === s.id}
+                        audioPending={!s.audio && engine !== "browser"}
+                        hiddenNative={hidden}
+                        archivedMode={false}
+                        ratingLabels={RATING_LABEL}
+                        onPlay={() => (current === s.id && !runningScope ? (stopPlayback(), setCurrent(null)) : playOne(s))}
+                        onReveal={() => setRevealed((r) => new Set(r).add(s.id))}
+                        onRate={(r) => setRating(s, r)}
+                        onAsk={() => setQuestion(tr.explainSentence(s.target, s.native))}
+                        onToggleArchive={() => setArchived(s.id, true)}
+                      />
+                    );
+                  })}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {view === "active" && (
+          <div className="sheet-end">
+            <button className="btn big" onClick={onAddSection}>
+              {tr.addSentences}
+            </button>
+          </div>
+        )}
       </div>
+
+      {toast && (
+        <div className="undo-toast" role="status">
+          <span>{toast.archived ? tr.archivedToast : tr.restoredToast}</span>
+          <button type="button" onClick={() => setArchived(toast.id, !toast.archived, false)}>
+            {tr.undo}
+          </button>
+        </div>
+      )}
 
       <Tutor
         data={data}

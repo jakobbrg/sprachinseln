@@ -48,11 +48,15 @@ export interface Sentence {
   audio?: string;
   /** Schwierigkeitsstufe 1–8, mit der der Satz erzeugt wurde (siehe progress.ts) */
   stage?: number;
+  /** Ins Archiv verschoben – zählt weiter fürs Können (Ampel/CEFR), wird aber ausgeblendet */
+  archived?: boolean;
 }
 
 export interface Section {
   id: string;
   title: string;
+  /** Gespeicherte Fokus-Zusammenfassung des Interviews – verhindert doppelte Fragen in Folge-Abschnitten */
+  focus?: string;
   createdAt: string;
   sentences: Sentence[];
 }

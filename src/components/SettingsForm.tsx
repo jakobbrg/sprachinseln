@@ -3,7 +3,7 @@ import type { ProviderId, Settings, TtsEngine } from "../types";
 import { GEMINI_MODELS, PROVIDERS, cleanGeminiKey, complete } from "../llm";
 import { GEMINI_VOICES } from "../audio";
 import { LANGUAGES } from "../languages";
-import { checkCli, dataLocation, isTauri, osName } from "../platform";
+import { checkCli, isTauri, osName } from "../platform";
 import { t, getUiLang } from "../i18n";
 import OpenAIKey from "./OpenAIKey";
 import UiLangSwitch from "./UiLangSwitch";
@@ -12,103 +12,35 @@ export const OPENAI_VOICES = ["coral", "alloy", "ash", "ballad", "echo", "fable"
 
 interface ProviderMeta {
   title: string;
-  quality: string;
-  price: string;
-  note: string;
+  short: string;
+  meta: string;
+  priceShort: string;
   badge?: "recommended" | "free";
 }
 
 const PROVIDER_META_DE: Record<ProviderId, ProviderMeta> = {
-  "gemini-api": {
-    title: "Google Gemini API",
-    quality: "★★★★★ Sehr gut · Text & 130+ Audio-Sprachen",
-    price: "Free Tier: 0 € · Paid: ca. 0,05–0,20 € / Insel",
-    note: "Ein Schlüssel für alles, sehr günstig",
-    badge: "recommended",
-  },
-  "openai-api": {
-    title: "OpenAI API",
-    quality: "★★★★★ Sehr gut · Text & Audio",
-    price: "ca. 0,10–0,30 € / Insel (Pay-as-you-go)",
-    note: "Bewährt, ein Schlüssel für alles",
-  },
-  "anthropic-api": {
-    title: "Anthropic API (Claude)",
-    quality: "★★★★★ Exzellent bei Stil & Natürlichkeit",
-    price: "ca. 0,25–0,60 € / Insel (nur Text)",
-    note: "Kein eigenes Audio – mit Gratis-Stimme kombinierbar",
-  },
-  "agy-cli": {
-    title: "Antigravity-Abo",
-    quality: "★★★★★ Sehr gut (über agy CLI)",
-    price: "0 € extra · im Google-/Antigravity-Abo",
-    note: "Nur Text – Audio kostenlos oder über API-Key",
-    badge: "free",
-  },
-  "claude-cli": {
-    title: "Claude-Abo",
-    quality: "★★★★★ Exzellent (über Claude Code)",
-    price: "0 € extra · im Claude Pro/Max-Abo",
-    note: "Nur Text – Audio kostenlos oder über API-Key",
-    badge: "free",
-  },
-  "codex-cli": {
-    title: "ChatGPT-Abo",
-    quality: "★★★★★ Sehr gut (über Codex CLI)",
-    price: "0 € extra · im ChatGPT Plus/Pro-Abo",
-    note: "Nur Text – Audio kostenlos oder über API-Key",
-    badge: "free",
-  },
+  "gemini-api": { title: "Google Gemini", short: "Gemini", meta: "★★★★★ · Free / ~0,25 €", priceShort: "~0,25 €", badge: "recommended" },
+  "openai-api": { title: "OpenAI", short: "OpenAI", meta: "★★★★★ · ~0,50 €", priceShort: "~0,50 €" },
+  "anthropic-api": { title: "Claude (API)", short: "Claude", meta: "★★★★★ · ~1,30 €", priceShort: "~1,30 €" },
+  "agy-cli": { title: "Antigravity-Abo", short: "Antigravity", meta: "★★★★★ · 0 € extra", priceShort: "0 €", badge: "free" },
+  "claude-cli": { title: "Claude-Abo", short: "Claude-Abo", meta: "★★★★★ · 0 € extra", priceShort: "0 €", badge: "free" },
+  "codex-cli": { title: "ChatGPT-Abo", short: "ChatGPT-Abo", meta: "★★★★★ · 0 € extra", priceShort: "0 €", badge: "free" },
 };
 
 const PROVIDER_META_EN: Record<ProviderId, ProviderMeta> = {
-  "gemini-api": {
-    title: "Google Gemini API",
-    quality: "★★★★★ Great · Text & 130+ audio languages",
-    price: "Free tier: $0 · Paid: ~$0.05–$0.20 / island",
-    note: "One key for everything, very affordable",
-    badge: "recommended",
-  },
-  "openai-api": {
-    title: "OpenAI API",
-    quality: "★★★★★ Great · Text & Audio",
-    price: "~$0.10–$0.30 / island (pay as you go)",
-    note: "Proven all-in-one key",
-  },
-  "anthropic-api": {
-    title: "Anthropic API (Claude)",
-    quality: "★★★★★ Top natural phrasing",
-    price: "~$0.25–$0.60 / island (text only)",
-    note: "No built-in audio — pair with free voices",
-  },
-  "agy-cli": {
-    title: "Antigravity subscription",
-    quality: "★★★★★ Great (via agy CLI)",
-    price: "$0 extra · included in your plan",
-    note: "Text only — use free audio or optional API key",
-    badge: "free",
-  },
-  "claude-cli": {
-    title: "Claude subscription",
-    quality: "★★★★★ Top quality (via Claude Code)",
-    price: "$0 extra · in Claude Pro/Max",
-    note: "Text only — use free audio or optional API key",
-    badge: "free",
-  },
-  "codex-cli": {
-    title: "ChatGPT subscription",
-    quality: "★★★★★ Great (via Codex CLI)",
-    price: "$0 extra · in ChatGPT Plus/Pro",
-    note: "Text only — use free audio or optional API key",
-    badge: "free",
-  },
+  "gemini-api": { title: "Google Gemini", short: "Gemini", meta: "★★★★★ · Free / ~$0.25", priceShort: "~$0.25", badge: "recommended" },
+  "openai-api": { title: "OpenAI", short: "OpenAI", meta: "★★★★★ · ~$0.50", priceShort: "~$0.50" },
+  "anthropic-api": { title: "Claude (API)", short: "Claude", meta: "★★★★★ · ~$1.30", priceShort: "~$1.30" },
+  "agy-cli": { title: "Antigravity plan", short: "Antigravity", meta: "★★★★★ · $0 extra", priceShort: "$0", badge: "free" },
+  "claude-cli": { title: "Claude plan", short: "Claude plan", meta: "★★★★★ · $0 extra", priceShort: "$0", badge: "free" },
+  "codex-cli": { title: "ChatGPT plan", short: "ChatGPT plan", meta: "★★★★★ · $0 extra", priceShort: "$0", badge: "free" },
 };
 
 const GEMINI_MODEL_LABELS: Record<string, { de: string; en: string }> = {
-  "gemini-4-hydrogen": { de: "gemini-4-hydrogen (empfohlen · schnell & günstig)", en: "gemini-4-hydrogen (recommended · fast & affordable)" },
-  "gemini-4-neon": { de: "gemini-4-neon (sehr stark · höhere Kosten)", en: "gemini-4-neon (very strong · higher cost)" },
-  "gemini-4-carbon": { de: "gemini-4-carbon (Flaggschiff · höchste Kosten)", en: "gemini-4-carbon (flagship · highest cost)" },
-  "gemini-3.5-flash-lite": { de: "gemini-3.5-flash-lite (sehr günstig & blitzschnell)", en: "gemini-3.5-flash-lite (ultra-cheap & fast)" },
+  "gemini-4-hydrogen": { de: "gemini-4-hydrogen (empfohlen)", en: "gemini-4-hydrogen (recommended)" },
+  "gemini-4-neon": { de: "gemini-4-neon", en: "gemini-4-neon" },
+  "gemini-4-carbon": { de: "gemini-4-carbon", en: "gemini-4-carbon" },
+  "gemini-3.5-flash-lite": { de: "gemini-3.5-flash-lite (günstig)", en: "gemini-3.5-flash-lite (budget)" },
 };
 
 /** Muttersprache wählen – Namen in der Sprache der Oberfläche */
@@ -137,12 +69,10 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...value, [k]: v });
   const [test, setTest] = useState<{ busy: boolean; msg?: string; ok?: boolean }>({ busy: false });
   const [os, setOs] = useState("browser");
-  const [where, setWhere] = useState("");
   const tr = t();
 
   useEffect(() => {
     osName().then(setOs);
-    dataLocation().then(setWhere);
   }, []);
 
   const runTest = async () => {
@@ -153,7 +83,7 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
       if (value.provider === "codex-cli") version = await checkCli("codex", value.codexBin);
       if (value.provider === "agy-cli") version = await checkCli("agy", value.agyBin);
       const answer = await complete(value, "Reply with exactly one word: Hello", [{ role: "user", content: "Test" }]);
-      setTest({ busy: false, ok: true, msg: `${tr.connected}${version ? ` (${version})` : ""} – ${tr.answer}: “${answer.slice(0, 60)}”` });
+      setTest({ busy: false, ok: true, msg: `${tr.connected}${version ? ` (${version})` : ""} – “${answer.slice(0, 40)}”` });
     } catch (e) {
       setTest({ busy: false, ok: false, msg: String(e).replace(/^Error: /, "") });
     }
@@ -167,49 +97,28 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
   const ttsOptions: {
     id: TtsEngine;
     title: string;
-    quality: string;
+    short: string;
+    meta: string;
     price: string;
-    desc: string;
     tip?: string;
-    badge: "free" | "recommended" | "paid";
+    badge?: "free" | "recommended";
     disabled?: boolean;
     hidden?: boolean;
   }[] = [
-    {
-      id: "gemini",
-      title: tr.ttsGemini,
-      quality: tr.ttsGeminiQuality,
-      price: tr.ttsGeminiPrice,
-      desc: tr.ttsGeminiText,
-      badge: "recommended",
-    },
-    {
-      id: "openai",
-      title: tr.ttsOpenAI,
-      quality: tr.ttsOpenAIQuality,
-      price: tr.ttsOpenAIPrice,
-      desc: tr.ttsOpenAIText,
-      badge: "paid",
-    },
+    { id: "gemini", title: tr.ttsGemini, short: tr.ttsGemini, meta: `${tr.ttsGeminiQuality} · ${tr.ttsGeminiPrice}`, price: de ? "~0,60 €" : "~$0.60", badge: "recommended" },
+    { id: "openai", title: tr.ttsOpenAI, short: tr.ttsOpenAI, meta: `${tr.ttsOpenAIQuality} · ${tr.ttsOpenAIPrice}`, price: tr.ttsOpenAIPrice },
     {
       id: "system",
       title: tr.ttsSystem,
-      quality: tr.ttsSystemQuality,
+      short: "macOS",
+      meta: `${tr.ttsSystemQuality} · ${tr.ttsSystemPrice}`,
       price: tr.ttsSystemPrice,
-      desc: tr.ttsSystemText,
       tip: tr.ttsSystemTip,
       badge: "free",
       disabled: !macSystem,
       hidden: !isTauri,
     },
-    {
-      id: "browser",
-      title: tr.ttsBrowser,
-      quality: tr.ttsBrowserQuality,
-      price: tr.ttsBrowserPrice,
-      desc: tr.ttsBrowserText,
-      badge: "free",
-    },
+    { id: "browser", title: tr.ttsBrowser, short: tr.ttsBrowser, meta: `${tr.ttsBrowserQuality} · ${tr.ttsBrowserPrice}`, price: tr.ttsBrowserPrice, badge: "free" },
   ];
 
   const activeTtsMeta = ttsOptions.find((x) => x.id === value.tts) ?? ttsOptions[ttsOptions.length - 1];
@@ -221,28 +130,36 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
 
   return (
     <div className="settings-form">
-      <section>
-        <h3>{tr.uiLanguage}</h3>
-        <UiLangSwitch value={value} onChange={onChange} />
-      </section>
-
-      <section className="setup-summary">
-        <div className="setup-summary-title">{tr.setupSummaryTitle}</div>
-        <div className="setup-summary-rows">
-          <div>
-            <strong>{tr.setupTextLabel}</strong> {activeTextMeta.title} · <span className="meta-price">{activeTextMeta.price}</span>
-          </div>
-          <div>
-            <strong>{tr.setupAudioLabel}</strong> {activeTtsMeta.title} · <span className="meta-price">{activeTtsMeta.price}</span>
-          </div>
+      <div className="settings-top-row">
+        <div>
+          <h3>{tr.uiLanguage}</h3>
+          <UiLangSwitch value={value} onChange={onChange} />
         </div>
-        {isFreeAudioSelected && hasAnyPaidKey && <p className="status ok small">{tr.freeAudioLockedNote}</p>}
-        {paidAudioMissingKey && <p className="status bad small">{tr.paidAudioMissingKey}</p>}
-      </section>
+        <div>
+          <h3>{tr.nativeLanguage}</h3>
+          <NativeLanguageSelect value={value} onChange={onChange} />
+        </div>
+      </div>
+
+      <div className="setup-bar">
+        <div className="setup-line">
+          <span className="setup-item">
+            <strong>{activeTextMeta.short}</strong> ({activeTextMeta.priceShort})
+          </span>
+          <span className="setup-sep">·</span>
+          <span className="setup-item">
+            <strong>{activeTtsMeta.short}</strong> ({activeTtsMeta.price})
+          </span>
+        </div>
+        {isFreeAudioSelected && hasAnyPaidKey && <span className="setup-tag ok">{tr.freeAudioLockedNote}</span>}
+        {paidAudioMissingKey && <span className="setup-tag bad">{tr.paidAudioMissingKey}</span>}
+      </div>
 
       <section>
-        <h3>{tr.yourAI}</h3>
-        <p className="hint">{tr.yourAIHint}</p>
+        <div className="settings-sec-head">
+          <h3>{tr.yourAI}</h3>
+          <span className="settings-unit">{tr.per1000Text}</span>
+        </div>
         <div className="provider-grid">
           {PROVIDERS.filter((p) => isTauri || !p.desktopOnly).map((p) => {
             const disabled = p.desktopOnly && !isTauri;
@@ -263,9 +180,7 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
                   {meta.badge === "recommended" && <span className="pill rec">{tr.recommendedTag}</span>}
                   {meta.badge === "free" && <span className="pill free">{tr.freeTag}</span>}
                 </div>
-                <span className="card-quality">{disabled ? tr.desktopOnly : meta.quality}</span>
-                <span className="card-price">{meta.price}</span>
-                <span className="card-note">{meta.note}</span>
+                <span className="card-meta">{disabled ? tr.desktopOnly : meta.meta}</span>
               </button>
             );
           })}
@@ -285,7 +200,7 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
                 placeholder="AIza…"
               />
             </label>
-            <p className="hint small">{tr.geminiKeyHint}</p>
+            {!value.geminiKey.trim() && <p className="hint small">{tr.geminiKeyHint}</p>}
             <label>
               {tr.model}
               <select value={value.geminiModel || "gemini-4-hydrogen"} onChange={(e) => set("geminiModel", e.target.value)}>
@@ -301,7 +216,7 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
 
         {value.provider === "agy-cli" && (
           <div className="provider-help">
-            <p>{tr.agyHelp}</p>
+            <p className="hint small">{tr.agyHelp}</p>
             <pre>agy</pre>
             <label>
               {tr.pathAgy}
@@ -312,7 +227,7 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
 
         {value.provider === "claude-cli" && (
           <div className="provider-help">
-            <p>{tr.claudeHelp}</p>
+            <p className="hint small">{tr.claudeHelp}</p>
             <pre>npm install -g @anthropic-ai/claude-code{"\n"}claude</pre>
             <label>
               {tr.pathClaude}
@@ -320,9 +235,10 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
             </label>
           </div>
         )}
+
         {value.provider === "codex-cli" && (
           <div className="provider-help">
-            <p>{tr.codexHelp}</p>
+            <p className="hint small">{tr.codexHelp}</p>
             <pre>npm install -g @openai/codex{"\n"}codex login</pre>
             <label>
               {tr.pathCodex}
@@ -330,33 +246,36 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
             </label>
           </div>
         )}
+
         {(value.provider === "claude-cli" || value.provider === "codex-cli" || value.provider === "agy-cli") && (
           <label>
             {tr.cliModel}
             <input value={value.cliModel} onChange={(e) => set("cliModel", e.target.value)} placeholder={tr.cliModelPh} />
           </label>
         )}
+
         {value.provider === "anthropic-api" && (
           <div className="provider-help">
             <label>
               {tr.anthropicKey}
               <input type="password" value={value.anthropicKey} onChange={(e) => set("anthropicKey", e.target.value)} placeholder="sk-ant-…" />
             </label>
-            <p className="hint small">{tr.anthropicKeyHint}</p>
             <label>
               {tr.model}
               <input value={value.anthropicModel} onChange={(e) => set("anthropicModel", e.target.value)} />
             </label>
           </div>
         )}
+
         {value.provider === "openai-api" && (
           <div className="provider-help">
             <OpenAIKey value={value} onChange={onChange} />
           </div>
         )}
+
         {value.provider !== "openai-api" && (
           <div className="test-row">
-            <button type="button" className="btn ghost" onClick={runTest} disabled={test.busy}>
+            <button type="button" className="btn ghost small" onClick={runTest} disabled={test.busy}>
               {test.busy ? tr.testing : tr.testConnection}
             </button>
             {test.msg && <span className={test.ok ? "ok" : "bad"}>{test.msg}</span>}
@@ -365,13 +284,10 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
       </section>
 
       <section>
-        <h3>{tr.nativeLanguage}</h3>
-        <NativeLanguageSelect value={value} onChange={onChange} />
-      </section>
-
-      <section>
-        <h3>{tr.pronunciation}</h3>
-        <p className="hint">{tr.pronunciationHint}</p>
+        <div className="settings-sec-head">
+          <h3>{tr.pronunciation}</h3>
+          <span className="settings-unit">{tr.per1000Audio}</span>
+        </div>
         <div className="tts-list">
           {ttsOptions
             .filter((o) => !o.hidden)
@@ -392,10 +308,8 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
                       {o.badge === "free" && <span className="pill free">{tr.freeTag}</span>}
                       {o.badge === "recommended" && <span className="pill rec">{tr.recommendedTag}</span>}
                     </div>
-                    <div className="card-quality">{o.quality}</div>
-                    <div className="card-price">{o.price}</div>
-                    <div className="card-note">{o.desc}</div>
-                    {o.tip && <small className="card-tip">{o.tip}</small>}
+                    <span className="card-meta">{o.meta}</span>
+                    {active && o.tip && <small className="card-tip">{o.tip}</small>}
                   </div>
                 </label>
               );
@@ -450,12 +364,6 @@ export default function SettingsForm({ value, onChange }: { value: Settings; onC
           </div>
         )}
       </section>
-
-      {where && (
-        <p className="hint small">
-          {tr.dataLocal} {where}
-        </p>
-      )}
     </div>
   );
 }

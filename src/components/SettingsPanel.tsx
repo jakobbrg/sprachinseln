@@ -79,33 +79,33 @@ export default function SettingsPanel({ data, update, onClose }: { data: AppData
               <h3>{tr.profileTitle}</h3>
               <textarea
                 value={data.profile}
-                rows={8}
+                rows={5}
                 onChange={(e) => update((d) => ({ ...d, profile: e.target.value }))}
               />
-              <p className="hint small">{tr.profileHint}</p>
             </section>
           )}
           <section className="backup-box">
-            <h3>{tr.backupTitle}</h3>
-            <p className="hint small">{tr.backupHint}</p>
-            <div className="row backup-actions">
-              <button type="button" className="btn ghost small" onClick={exportBackup} disabled={data.sheets.length === 0}>
-                {tr.backupExport}
-              </button>
-              <button type="button" className="btn ghost small" onClick={() => fileRef.current?.click()}>
-                {tr.backupImport}
-              </button>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="application/json,.json"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) importBackup(f);
-                  e.target.value = "";
-                }}
-              />
+            <div className="backup-row">
+              <h3>{tr.backupTitle}</h3>
+              <div className="row backup-actions">
+                <button type="button" className="btn ghost small" onClick={exportBackup} disabled={data.sheets.length === 0}>
+                  {tr.backupExport}
+                </button>
+                <button type="button" className="btn ghost small" onClick={() => fileRef.current?.click()}>
+                  {tr.backupImport}
+                </button>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="application/json,.json"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) importBackup(f);
+                    e.target.value = "";
+                  }}
+                />
+              </div>
             </div>
             {backupMsg && <p className={`status ${backupMsg.ok ? "ok" : "bad"}`}>{backupMsg.text}</p>}
           </section>

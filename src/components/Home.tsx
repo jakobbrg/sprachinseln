@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import { isTauri } from "../platform";
 import Logo from "./Logo";
 import ProgressPanel from "./ProgressPanel";
+import { GearIcon } from "./ConversationDock";
 
 function shouldShowIosInstall(): boolean {
   if (isTauri || typeof window === "undefined") return false;
@@ -81,7 +82,7 @@ export default function Home({
           </div>
         </div>
         <button className="icon-btn" onClick={onSettings} title={t().settings} aria-label={t().settings}>
-          ⚙
+          <GearIcon />
         </button>
       </header>
 
@@ -110,7 +111,7 @@ export default function Home({
                 <span className="endonym">{langByCode(sh.langCode)?.endonym ?? sh.language}</span>
                 <span className="lang-name">{langLabel(sh.langCode, sh.language)}</span>
                 <span className="sheet-meta">
-                  {all.length} {t().sentences} · {sh.sections.length} {sh.sections.length === 1 ? t().section1 : t().sectionN}
+                  {all.length} {t().sentences}
                 </span>
                 <span className="mini-ampel" title={t().ampelTitle}>
                   <i className="g" style={{ width: `${pct(counts[3])}%` }} />

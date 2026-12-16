@@ -1,21 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import type { AppData, ChatMsg, Sheet } from "../types";
 import { mapSheet, type Updater } from "../store";
-import { complete } from "../llm";
+import { completeStream } from "../llm";
 import { tutorSystem } from "../prompts";
 import Markdown from "./Markdown";
 import { t } from "../i18n";
 import { canTalk, speakText, stopSpeaking, unlockSpeechAudio } from "../speech";
-import { startLive, type LiveSession } from "../live";
+import { hasNativeSpeechRecognition, startStreamVoice, type StreamVoiceSession } from "../liveSpeech";
 import { ensureSttModel, getSttStatus, onSttStatus, supportsParakeet, type SttStatus } from "../stt";
 import { langLabel } from "../languages";
 import VoiceStage, { type VoiceOrbState } from "./VoiceStage";
-import { ConversationDock, GearIcon, MenuLinesIcon, MicIcon, SendPlaneIcon } from "./ConversationDock";
+import { ConversationDock, GearIcon, MenuLinesIcon, SendPlaneIcon } from "./ConversationDock";
 
 const bubbleSize = () => (typeof window !== "undefined" && window.innerWidth <= 700 ? 54 : 64);
 const ZERO_BARS = [0, 0, 0, 0, 0];
 
-/** Verschiebbare Sprechblase → Sprachlehrer mit Unterhaltung (Sprache) & Text-Chat */
+function pullCompleteSentences(buffer: string): { ready: string[]; rest: string } {
+  const ready: string[] = [];
+  let rest = buffer;
+  const re = /^(.*?[.!?…]+(?:\s+|$))([\s\S]*)$/;
+  for (;;) {
+    const m = rest.match(re);
+    if (!m) break;
+    const piece = m[1].trim();
+    if (piece.length >= 4) ready.push(piece);
+    rest = m[2];
+  }
+  return { ready, rest };
+}
+
+/** Verschiebbare Sprechblase → Sprachlehrer mit WhatsApp-Live-Stream, 0-MB-Sprache & unsichtbarer Merge-Queue */
 export default function Tutor({
   data,
   sheet,
@@ -37,6 +51,8 @@ export default function Tutor({
   const modeRef = useRef<"text" | "voice">("text");
   modeRef.current = mode;
   const [input, setInput] = useState("");
+  const [streamingReply, setStreamingReply] = useState("");
+  const [liveDraft, setLiveDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   busyRef.current = busy;
@@ -44,20 +60,31 @@ export default function Tutor({
   const [audioMuted, setAudioMuted] = useState(false);
   const audioMutedRef = useRef(false);
   audioMutedRef.current = audioMuted;
-  const [mic, setMic] = useState<{ msg: string; bad?: boolean }>({ msg: "" });
-  const [voiceActivity, setVoiceActivity] = useState<"idle" | "listening" | "transcribing" | "speaking">("idle");
+  const [micActive, setMicActive] = useState(false);
+  const micActiveRef = useRef(false);
+  micActiveRef.current = micActive;
+  const [speaking, setSpeaking] = useState(false);
+  const speakingRef = useRef(false);
+  speakingRef.current = speaking;
+  const [micErr, setMicErr] = useState("");
   const [audioLevel, setAudioLevel] = useState(0);
   const [audioBars, setAudioBars] = useState<number[]>(ZERO_BARS);
-  const [liveText, setLiveText] = useState("");
   const [stt, setStt] = useState<SttStatus>({ state: "missing", progress: 0, downloadedBytes: 0, totalBytes: 0 });
   const sttRef = useRef(stt);
   sttRef.current = stt;
 
-  const liveRef = useRef<LiveSession | null>(null);
+  const streamSessRef = useRef<StreamVoiceSession | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const turnTokenRef = useRef(0);
   const mountedRef = useRef(true);
+  const mergePrefixRef = useRef("");
+  const lastTurnStartedAtRef = useRef(0);
+  const assistantSpokeCharCountRef = useRef(0);
+  const ttsQueueRef = useRef<string[]>([]);
+  const ttsRunningRef = useRef(false);
+
   const talk = canTalk(s);
-  const needsParakeet = supportsParakeet(s.nativeCode);
+  const needsParakeet = !hasNativeSpeechRecognition() && supportsParakeet(s.nativeCode);
 
   const [size, setSize] = useState(bubbleSize);
   const [pos, setPos] = useState(() => {
@@ -70,7 +97,6 @@ export default function Tutor({
   const sheetRef = useRef(sheet);
   sheetRef.current = sheet;
 
-  // Im Fenster halten
   const clamp = (p: { x: number; y: number }, b = size) => ({
     x: Math.min(Math.max(8, p.x), window.innerWidth - b - 8),
     y: Math.min(Math.max(8, p.y), window.innerHeight - b - 16),
@@ -99,28 +125,83 @@ export default function Tutor({
       mountedRef.current = false;
       turnTokenRef.current++;
       unlisten?.();
-      liveRef.current?.cancel();
-      liveRef.current = null;
+      abortRef.current?.abort();
+      streamSessRef.current?.stop();
+      streamSessRef.current = null;
+      ttsQueueRef.current = [];
       stopSpeaking();
     };
   }, [needsParakeet]);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
-  }, [sheet.tutor.length, busy, open, mode]);
+  }, [sheet.tutor.length, streamingReply, liveDraft, busy, open, mode]);
 
-  const stopVoiceSession = () => {
-    turnTokenRef.current++;
-    liveRef.current?.cancel();
-    liveRef.current = null;
+  const stopTtsQueue = () => {
+    ttsQueueRef.current = [];
+    ttsRunningRef.current = false;
     stopSpeaking();
-    setVoiceActivity("idle");
-    setAudioLevel(0);
-    setAudioBars(ZERO_BARS);
-    setLiveText("");
+    setSpeaking(false);
   };
 
-  const prepareModel = async (): Promise<boolean> => {
+  const pumpTtsQueue = async (myToken: number) => {
+    if (ttsRunningRef.current) return;
+    ttsRunningRef.current = true;
+    setSpeaking(true);
+    try {
+      while (ttsQueueRef.current.length && mountedRef.current && myToken === turnTokenRef.current && !audioMutedRef.current) {
+        const sentence = ttsQueueRef.current.shift()!;
+        assistantSpokeCharCountRef.current += sentence.length;
+        try {
+          await speakText(s, sentence, s.nativeCode, s.nativeLanguage, (lvl, bars) => {
+            if (mountedRef.current && myToken === turnTokenRef.current && !micActiveRef.current) {
+              setAudioLevel(lvl);
+              setAudioBars(bars);
+            }
+          });
+        } catch (e) {
+          if (mountedRef.current && myToken === turnTokenRef.current) {
+            setMicErr(String(e).replace(/^Error: /, ""));
+          }
+          break;
+        }
+      }
+    } finally {
+      ttsRunningRef.current = false;
+      if (mountedRef.current && myToken === turnTokenRef.current) {
+        setSpeaking(false);
+        if (!micActiveRef.current) {
+          setAudioLevel(0);
+          setAudioBars(ZERO_BARS);
+        }
+      }
+    }
+  };
+
+  const enqueueTts = (sentence: string, myToken: number) => {
+    const plain = sentence.replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim();
+    if (!plain || audioMutedRef.current || modeRef.current !== "voice") return;
+    ttsQueueRef.current.push(plain);
+    pumpTtsQueue(myToken);
+  };
+
+  const stopAllVoice = () => {
+    turnTokenRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    streamSessRef.current?.stop();
+    streamSessRef.current = null;
+    stopTtsQueue();
+    setMicActive(false);
+    setLiveDraft("");
+    setStreamingReply("");
+    setBusy(false);
+    setAudioLevel(0);
+    setAudioBars(ZERO_BARS);
+    mergePrefixRef.current = "";
+  };
+
+  const prepareFallbackModel = async (): Promise<boolean> => {
     if (!needsParakeet || sttRef.current.state === "unsupported") return true;
     try {
       const st = await ensureSttModel(true);
@@ -129,137 +210,148 @@ export default function Tutor({
       return true;
     } catch (e) {
       if (s.openaiKey.trim() || s.geminiKey.trim()) return true;
-      setMic({ msg: String(e).replace(/^Error: /, ""), bad: true });
+      setMicErr(String(e).replace(/^Error: /, ""));
       return false;
     }
   };
 
-  const readAloud = async (text: string, onAudio?: (lvl: number, bars: number[]) => void) => {
-    try {
-      // Markdown-Sternchen fürs saubere Vorlesen entfernen
-      const plain = text.replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim();
-      await speakText(s, plain, s.nativeCode, s.nativeLanguage, onAudio);
-    } catch (e) {
-      setMic({ msg: String(e).replace(/^Error: /, ""), bad: true });
-    }
-  };
+  const handleUserSpeechInterrupt = () => {
+    const inFlight = busyRef.current || speakingRef.current;
+    if (!inFlight) return;
+    const justStarted = Date.now() - lastTurnStartedAtRef.current < 9000;
+    const barelySpoken = assistantSpokeCharCountRef.current < 90;
 
-  const finishListening = async () => {
-    const sess = liveRef.current;
-    liveRef.current = null;
-    if (!sess) return;
-    const my = turnTokenRef.current;
-    setVoiceActivity("transcribing");
-    setAudioLevel(0);
-    setAudioBars(ZERO_BARS);
-    try {
-      const text = (await sess.stop()).trim();
-      if (!mountedRef.current || my !== turnTokenRef.current) return;
-      if (!text) {
-        setVoiceActivity("idle");
-        setLiveText("");
-        setMic({ msg: t().micEmpty, bad: true });
-        return;
+    turnTokenRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    stopTtsQueue();
+    setBusy(false);
+    setStreamingReply("");
+
+    if (justStarted || barelySpoken) {
+      const cur = sheetRef.current.tutor;
+      const trimmed =
+        cur.length >= 2 && cur[cur.length - 1].role === "assistant" && cur[cur.length - 2].role === "user" && barelySpoken
+          ? cur.slice(0, -1)
+          : cur;
+      const last = trimmed[trimmed.length - 1];
+      if (last?.role === "user") {
+        mergePrefixRef.current = last.content;
+        update((d) => mapSheet(d, sheet.id, (sh) => ({ ...sh, tutor: trimmed.slice(0, -1) })));
+        setLiveDraft(last.content);
       }
-      setLiveText(text);
-      setMic({ msg: "" });
-      setVoiceActivity("idle");
-      send(text);
-    } catch (e) {
-      if (!mountedRef.current || my !== turnTokenRef.current) return;
-      setVoiceActivity("idle");
-      setLiveText("");
-      setMic({ msg: String(e).replace(/^Error: /, ""), bad: true });
     }
   };
 
-  const startListening = async () => {
-    if (modeRef.current !== "voice" || busyRef.current) return;
-    stopSpeaking();
-    liveRef.current?.cancel();
-    liveRef.current = null;
-    const my = ++turnTokenRef.current;
-    setMic({ msg: "" });
+  const startMicLoop = async () => {
+    if (streamSessRef.current) return;
+    setMicErr("");
     setError("");
-    setLiveText("");
-
-    const ok = await prepareModel();
-    if (!ok || !mountedRef.current || my !== turnTokenRef.current || modeRef.current !== "voice") return;
-
-    setVoiceActivity("listening");
+    const ok = await prepareFallbackModel();
+    if (!ok || !mountedRef.current) return;
     try {
-      const sess = await startLive({
+      const sess = await startStreamVoice({
         settings: s,
         lang: s.nativeCode,
-        onText: (txt) => {
-          if (mountedRef.current && my === turnTokenRef.current) setLiveText(txt);
+        pauseMs: 2000,
+        onSpeechStart: () => mountedRef.current && handleUserSpeechInterrupt(),
+        onLiveText: (txt, isFinal) => {
+          if (!mountedRef.current) return;
+          if (!isFinal && (busyRef.current || speakingRef.current)) handleUserSpeechInterrupt();
+          setLiveDraft([mergePrefixRef.current, txt].filter(Boolean).join(" ").trim());
         },
-        onLevel: (lvl) => {
-          if (mountedRef.current && my === turnTokenRef.current) setAudioLevel(lvl);
+        onUtteranceDone: (txt) => {
+          if (!mountedRef.current) return;
+          const combined = [mergePrefixRef.current, txt].filter(Boolean).join(" ").trim();
+          mergePrefixRef.current = "";
+          setLiveDraft("");
+          if (combined) send(combined);
         },
-        onSpectrum: (bars) => {
-          if (mountedRef.current && my === turnTokenRef.current) setAudioBars(bars);
-        },
-        onPause: () => {
-          if (mountedRef.current && my === turnTokenRef.current) finishListening();
-        },
+        onLevel: (lvl) => mountedRef.current && setAudioLevel(lvl),
+        onSpectrum: (bars) => mountedRef.current && setAudioBars(bars),
       });
-      if (!mountedRef.current || my !== turnTokenRef.current || modeRef.current !== "voice") {
-        sess.cancel();
+      if (!mountedRef.current) {
+        sess.stop();
         return;
       }
-      liveRef.current = sess;
+      streamSessRef.current = sess;
+      setMicActive(true);
     } catch (e) {
-      if (!mountedRef.current || my !== turnTokenRef.current) return;
-      setVoiceActivity("idle");
-      setMic({ msg: String(e).replace(/^Error: /, ""), bad: true });
+      if (mountedRef.current) {
+        setMicActive(false);
+        setMicErr(String(e).replace(/^Error: /, ""));
+      }
     }
+  };
+
+  const pauseMicLoop = () => {
+    // Schaltet NUR das Mikrofon aus – laufende Tutor-Antwort & Sprachausgabe laufen weiter
+    const aiWorking = busyRef.current || speakingRef.current;
+    const flushed = aiWorking ? "" : (streamSessRef.current?.flush() ?? "");
+    streamSessRef.current?.stop();
+    streamSessRef.current = null;
+    setMicActive(false);
+    if (!speakingRef.current) {
+      setAudioLevel(0);
+      setAudioBars(ZERO_BARS);
+    }
+    const combined = aiWorking ? "" : [mergePrefixRef.current, flushed].filter(Boolean).join(" ").trim();
+    mergePrefixRef.current = "";
+    setLiveDraft("");
+    if (combined) send(combined);
   };
 
   const send = async (text: string) => {
     const content = text.trim();
-    if (!content || busyRef.current) return;
+    if (!content) return;
     const my = ++turnTokenRef.current;
-    stopSpeaking();
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    stopTtsQueue();
+    lastTurnStartedAtRef.current = Date.now();
+    assistantSpokeCharCountRef.current = 0;
+
+    mergePrefixRef.current = "";
+    setLiveDraft("");
     setInput("");
     setError("");
-    setMic({ msg: "" });
+    setMicErr("");
+    setStreamingReply("");
+
     const history: ChatMsg[] = [...sheetRef.current.tutor, { role: "user", content }];
     update((d) => mapSheet(d, sheet.id, (sh) => ({ ...sh, tutor: history })));
     setBusy(true);
+
+    let sentenceBuf = "";
     try {
-      const reply = await complete(s, tutorSystem(sheetRef.current, s.nativeLanguage, data.profile), history.slice(-20));
-      if (!mountedRef.current || my !== turnTokenRef.current) return;
+      const reply = await completeStream(
+        s,
+        tutorSystem(sheetRef.current, s.nativeLanguage, data.profile),
+        history.slice(-20),
+        (delta, full) => {
+          if (!mountedRef.current || my !== turnTokenRef.current) return;
+          setStreamingReply(full);
+          sentenceBuf += delta;
+          const { ready, rest } = pullCompleteSentences(sentenceBuf);
+          sentenceBuf = rest;
+          for (const sent of ready) enqueueTts(sent, my);
+        },
+        ctrl.signal,
+      );
+      if (!mountedRef.current || my !== turnTokenRef.current || ctrl.signal.aborted) return;
+      if (sentenceBuf.trim()) enqueueTts(sentenceBuf.trim(), my);
+      setStreamingReply("");
       update((d) => mapSheet(d, sheet.id, (sh) => ({ ...sh, tutor: [...sh.tutor, { role: "assistant", content: reply }] })));
       setBusy(false);
-      setLiveText("");
-      if (modeRef.current === "voice") {
-        if (!audioMutedRef.current) {
-          setVoiceActivity("speaking");
-          await readAloud(reply, (lvl, bars) => {
-            if (mountedRef.current && my === turnTokenRef.current) {
-              setAudioLevel(lvl);
-              setAudioBars(bars);
-            }
-          });
-          if (!mountedRef.current || my !== turnTokenRef.current) return;
-          setVoiceActivity("idle");
-          setAudioLevel(0);
-          setAudioBars(ZERO_BARS);
-        }
-        if (modeRef.current === "voice") {
-          startListening();
-        }
-      }
     } catch (e) {
-      if (!mountedRef.current || my !== turnTokenRef.current) return;
+      if (!mountedRef.current || my !== turnTokenRef.current || ctrl.signal.aborted) return;
+      setStreamingReply("");
       setError(String(e).replace(/^Error: /, ""));
       setBusy(false);
-      setVoiceActivity("idle");
     }
   };
 
-  // Frage aus einer Tabellenzeile übernehmen
   useEffect(() => {
     if (question) {
       setOpen(true);
@@ -274,25 +366,27 @@ export default function Tutor({
   const switchMode = (next: "text" | "voice") => {
     if (next === "voice" && !talk) return;
     if (next === "voice") unlockSpeechAudio();
-    stopVoiceSession();
     setMode(next);
     modeRef.current = next;
-    setMic({ msg: "" });
-    if (next === "voice" && !busyRef.current) {
-      startListening();
+    setMicErr("");
+    if (next === "voice") {
+      startMicLoop();
+    } else {
+      pauseMicLoop();
+      setTimeout(() => inputRef.current?.focus(), 60);
     }
   };
 
   const closePanel = () => {
-    stopVoiceSession();
+    stopAllVoice();
     setOpen(false);
   };
 
   const clearChat = () => {
-    stopVoiceSession();
+    stopAllVoice();
     update((d) => mapSheet(d, sheet.id, (sh) => ({ ...sh, tutor: [] })));
     setError("");
-    setMic({ msg: "" });
+    setMicErr("");
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
@@ -311,64 +405,59 @@ export default function Tutor({
     drag.current = null;
     if (!d) return;
     if (d.moved) update((x) => ({ ...x, settings: { ...x.settings, bubblePos: pos } }));
-    else setOpen((o) => (o ? (stopVoiceSession(), false) : true));
+    else setOpen((o) => (o ? (stopAllVoice(), false) : true));
   };
 
   const orbState: VoiceOrbState =
-    voiceActivity === "speaking" || voiceActivity === "listening" || voiceActivity === "transcribing"
-      ? voiceActivity
-      : busy
-        ? "thinking"
-        : needsParakeet && stt.state === "downloading"
-          ? "downloading"
-          : needsParakeet && stt.state === "loading"
-            ? "loading"
-            : "idle";
-
-  const isMicActive = orbState === "listening";
-  const isMicBusy =
-    orbState === "transcribing" || orbState === "thinking" || orbState === "downloading" || orbState === "loading";
-  const lastAssistantMsg = [...sheet.tutor].reverse().find((m) => m.role === "assistant")?.content;
-  const L = t();
+    micActive
+      ? "listening"
+      : speaking
+        ? "speaking"
+        : busy
+          ? "thinking"
+          : needsParakeet && stt.state === "downloading"
+            ? "downloading"
+            : needsParakeet && stt.state === "loading"
+              ? "loading"
+              : "idle";
 
   const handleMicToggle = () => {
     unlockSpeechAudio();
-    if (orbState === "listening") {
-      if (liveText.trim()) finishListening();
-      else stopVoiceSession();
-    } else if (orbState === "speaking" || orbState === "idle") {
-      startListening();
+    if (mode !== "voice") {
+      switchMode("voice");
+      return;
     }
+    if (micActive) pauseMicLoop();
+    else startMicLoop();
   };
 
   const handleSpeakerClick = () => {
-    if (mode === "voice") {
-      const nextMuted = !audioMuted;
-      setAudioMuted(nextMuted);
-      if (nextMuted) stopSpeaking();
-      else if (lastAssistantMsg && orbState === "idle") {
+    const nextMuted = !audioMuted;
+    setAudioMuted(nextMuted);
+    if (nextMuted) {
+      stopTtsQueue();
+    } else {
+      const last = [...sheetRef.current.tutor].reverse().find((m) => m.role === "assistant")?.content;
+      if (last) {
         unlockSpeechAudio();
-        readAloud(lastAssistantMsg);
+        const my = turnTokenRef.current;
+        const plain = last.replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim();
+        ttsQueueRef.current.push(plain);
+        pumpTtsQueue(my);
       }
-    } else if (lastAssistantMsg) {
-      unlockSpeechAudio();
-      readAloud(lastAssistantMsg);
     }
   };
 
-  const micDockLabel =
-    orbState === "listening"
-      ? L.convMicActive
-      : orbState === "speaking"
-        ? L.voiceSpeaking
-        : orbState === "transcribing"
-          ? L.voiceTranscribing
-          : orbState === "thinking"
-            ? L.voiceThinking
-            : L.convMuted;
+  const L = t();
+  const micDockLabel = micActive
+    ? L.convMicActive
+    : speaking
+      ? L.voiceSpeaking
+      : busy
+        ? L.voiceThinking
+        : L.convMuted;
 
-  // Panel je nach Position der Blase links/rechts bzw. oben/unten öffnen (auf Mobil Vollbild über CSS)
-  const panelW = Math.min(440, window.innerWidth - 32);
+  const panelW = Math.min(450, window.innerWidth - 32);
   const panelH = Math.min(680, window.innerHeight - 96);
   const left = pos.x + size / 2 > window.innerWidth / 2 ? pos.x + size - panelW : pos.x;
   const top = pos.y > window.innerHeight / 2 ? pos.y - panelH - 12 : pos.y + size + 12;
@@ -412,114 +501,128 @@ export default function Tutor({
             </button>
           </header>
 
-          {mode === "voice" && orbState === "idle" && (
-            <div className="conv-status-bar">
-              <MicIcon off size={14} />
-              <span>{L.convMicOff}</span>
-            </div>
-          )}
-
-          {mode === "voice" ? (
+          {mode === "voice" && (
             <VoiceStage
+              compact
               state={orbState}
               level={audioLevel}
               bars={audioBars}
               downloadProgress={stt.progress}
-              headline={L.convReadyTitle}
-              liveText={liveText}
-              lastAssistant={lastAssistantMsg}
-              finished={false}
-              error={error || (mic.bad ? mic.msg : "")}
+              error={micErr}
               onWaveClick={handleMicToggle}
-              onRetry={() => startListening()}
+              onRetry={() => startMicLoop()}
             />
-          ) : (
-            <>
-              <div className="conv-chat-list" ref={listRef}>
-                {sheet.tutor.length === 0 && (
-                  <div className="conv-empty">
-                    <p>{L.askMe(langName)}</p>
-                    {[L.tutorQ1, L.tutorQ2, L.tutorQ3(langName)].map((q) => (
-                      <button key={q} type="button" className="conv-chip" onClick={() => send(q)}>
-                        {q}
+          )}
+
+          <div className="conv-chat-list" ref={listRef}>
+            {sheet.tutor.length === 0 && !streamingReply && !liveDraft && (
+              <div className="conv-empty">
+                <p>{L.askMe(langName)}</p>
+                {[L.tutorQ1, L.tutorQ2, L.tutorQ3(langName)].map((q) => (
+                  <button key={q} type="button" className="conv-chip" onClick={() => send(q)}>
+                    {q}
+                  </button>
+                ))}
+              </div>
+            )}
+            {sheet.tutor.map((m, i) => (
+              <div key={i} className={`conv-bubble ${m.role}`}>
+                {m.role === "assistant" ? (
+                  <div className="conv-bubble-md">
+                    <strong className="conv-speaker">{L.tutorPrefix} </strong>
+                    <Markdown text={m.content} />
+                    {talk && (
+                      <button
+                        type="button"
+                        className="conv-replay"
+                        onClick={() => {
+                          unlockSpeechAudio();
+                          stopTtsQueue();
+                          const plain = m.content.replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim();
+                          ttsQueueRef.current.push(plain);
+                          pumpTtsQueue(turnTokenRef.current);
+                        }}
+                        title={L.replay}
+                        aria-label={L.replay}
+                      >
+                        ▶
                       </button>
-                    ))}
-                  </div>
-                )}
-                {sheet.tutor.map((m, i) => (
-                  <div key={i} className={`conv-bubble ${m.role}`}>
-                    {m.role === "assistant" ? (
-                      <div className="conv-bubble-md">
-                        <strong className="conv-speaker">{L.tutorPrefix} </strong>
-                        <Markdown text={m.content} />
-                        {talk && (
-                          <button
-                            type="button"
-                            className="conv-replay"
-                            onClick={() => (unlockSpeechAudio(), readAloud(m.content))}
-                            title={L.replay}
-                            aria-label={L.replay}
-                          >
-                            ▶
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      m.content
                     )}
                   </div>
-                ))}
-                {busy && <div className="conv-bubble assistant typing">…</div>}
-                {error && <div className="conv-error">{error}</div>}
+                ) : (
+                  m.content
+                )}
               </div>
+            ))}
 
-              <div className="conv-input-wrap">
-                <div className="conv-input-pill">
-                  <button
-                    type="button"
-                    className="conv-input-plus"
-                    onClick={clearChat}
-                    title={L.convNewTopic}
-                    aria-label={L.convNewTopic}
-                  >
-                    +
-                  </button>
-                  <textarea
-                    ref={inputRef}
-                    rows={1}
-                    value={input}
-                    placeholder={L.convInputPh}
-                    onChange={(e) => setInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        send(input);
-                      }
-                    }}
-                    disabled={busy}
-                  />
-                  <button
-                    type="button"
-                    className="conv-send-btn"
-                    onClick={() => send(input)}
-                    disabled={busy || !input.trim()}
-                    aria-label={L.send}
-                    title={L.send}
-                  >
-                    <SendPlaneIcon />
-                  </button>
+            {streamingReply && (
+              <div className="conv-bubble assistant streaming">
+                <div className="conv-bubble-md">
+                  <strong className="conv-speaker">{L.tutorPrefix} </strong>
+                  <Markdown text={streamingReply} />
+                  <span className="conv-cursor" aria-hidden="true" />
                 </div>
-                {mic.msg && <div className={`conv-mic-note ${mic.bad ? "bad" : ""}`}>{mic.msg}</div>}
               </div>
-            </>
+            )}
+
+            {busy && !streamingReply && <div className="conv-bubble assistant typing">…</div>}
+
+            {liveDraft && (
+              <div className="conv-bubble user live">
+                <span>{liveDraft}</span>
+                <span className="conv-cursor" aria-hidden="true" />
+              </div>
+            )}
+
+            {error && <div className="conv-error">{error}</div>}
+          </div>
+
+          {mode === "text" && (
+            <div className="conv-input-wrap">
+              <div className="conv-input-pill">
+                <button
+                  type="button"
+                  className="conv-input-plus"
+                  onClick={clearChat}
+                  title={L.convNewTopic}
+                  aria-label={L.convNewTopic}
+                >
+                  +
+                </button>
+                <textarea
+                  ref={inputRef}
+                  rows={1}
+                  value={input}
+                  placeholder={L.convInputPh}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      send(input);
+                    }
+                  }}
+                  disabled={busy}
+                />
+                <button
+                  type="button"
+                  className="conv-send-btn"
+                  onClick={() => send(input)}
+                  disabled={busy || !input.trim()}
+                  aria-label={L.send}
+                  title={L.send}
+                >
+                  <SendPlaneIcon />
+                </button>
+              </div>
+            </div>
           )}
 
           <ConversationDock
             settings={s}
             mode={mode}
             canVoice={talk}
-            micActive={isMicActive}
-            micBusy={isMicBusy}
+            micActive={micActive}
+            micBusy={busy && !micActive}
             micLabel={micDockLabel}
             audioMuted={audioMuted}
             plusTitle={L.convNewTopic}

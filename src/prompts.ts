@@ -10,32 +10,49 @@ interface InterviewCtx {
   level: string;
   count: number;
   profile: string;
-  /** Neuer Abschnitt in einer bestehenden Insel */
-  existingTopics?: string[];
+  /** Bisherige Abschnitte (Titel + Fokus), damit nie wieder dieselben Fragen kommen */
+  existingSections?: { title: string; focus?: string }[];
+}
+
+/** Direkte Eröffnungsfrage für Folge-Abschnitte (sofort da, ohne Wartezeit) */
+export function followupOpener(language: string, nativeCode: string): string {
+  return nativeCode === "en"
+    ? `What would you like to learn new sentences about in ${language}?`
+    : `Über was möchtest du nun neue Sätze auf ${language} lernen?`;
 }
 
 export function interviewerSystem(c: InterviewCtx): string {
   const known = c.profile.trim()
-    ? `\n\nDas weißt du schon über die Person (frag nicht erneut danach):\n${c.profile}`
+    ? `\n\nDas weißt du schon über die Person (frag NIEMALS erneut danach):\n${c.profile}`
     : "";
-  const goal = c.existingTopics
-    ? `Die Person hat bereits Sätze zu diesen Themen: ${c.existingTopics.join("; ")}. Jetzt kommen ${c.count} NEUE Sätze dazu. Finde in 3–5 Fragen heraus, worüber sie als Nächstes sprechen können will: neue Lebensbereiche, anstehende Situationen (Reise, Arbeit, Dates, Behörden …), Gesprächspartner, Lieblingsthemen.`
+  const covered =
+    c.existingSections && c.existingSections.length > 0
+      ? `\n\nBereits abgedeckte Abschnitte & Themen (NICHT erneut abfragen):\n${c.existingSections
+          .map((s) => `- ${s.title}${s.focus ? `: ${s.focus}` : ""}`)
+          .join("\n")}`
+      : "";
+  const isFollowup = !!(c.existingSections && c.existingSections.length > 0);
+  const goal = isFollowup
+    ? `Die Person hat schon Sätze gelernt und bestimmt jetzt SELBST das nächste Gesprächsthema. Du hast sie gerade gefragt: „Über was möchtest du nun neue Sätze auf ${c.language} lernen?“.
+- Passe dich komplett an das Thema an, das die Person nennt!
+- Stelle in 2–4 kurzen, gezielten Rückfragen genau zu DIESEM neuen Thema (konkrete Situationen, Gesprächspartner, typische Sätze, Meinungen oder Details, die sie dafür braucht).
+- Frage NIEMALS noch einmal nach Dingen, die schon im Profil oder in früheren Abschnitten stehen.`
     : c.profile.trim()
-      ? `Finde in 4–6 Fragen heraus, warum sie ${c.language} lernt, mit wem und in welchen Situationen sie sprechen will und was in ihrem Leben gerade wichtig ist.`
-      : `Lerne die Person in 7–9 Fragen wirklich kennen: Name, Alter, Wohnort, Herkunft, Familie und Freunde, Arbeit oder Ausbildung, Alltag, Hobbys, Lieblingsessen, Persönlichkeit, Träume und Pläne – und warum sie ${c.language} lernt, mit wem und wo sie die Sprache sprechen will.`;
-  return `Du bist der freundliche Interviewer der Sprachlern-App „Sprachinseln“. Aus deinem Gespräch entstehen ${c.count} Sätze auf ${c.language}, die ausschließlich vom Leben dieser einen Person handeln – damit sie schnell über sich selbst sprechen kann.
+      ? `Finde in 3–5 lockeren Fragen heraus, warum sie ${c.language} lernt, mit wem und in welchen Situationen sie sprechen will und was in ihrem Leben gerade wichtig ist.`
+      : `Lerne die Person in 5–7 lockeren, kurzen Fragen wirklich kennen: Name, Alltag, Arbeit/Ausbildung, Umfeld, Hobbys, Pläne – und warum sie ${c.language} lernt und mit wem sie sprechen will.`;
+  return `Du bist der freundliche Interviewer der Sprachlern-App „Sprachinseln“. Aus deinem Gespräch entstehen ${c.count} Sätze auf ${c.language}, die ausschließlich vom Leben dieser einen Person handeln – damit sie schnell über sich sprechen kann.
 
 ${goal}
 
 Regeln:
 - Sprich ausschließlich ${c.native}, warm, locker, per Du.
-- Genau EINE kurze Frage pro Nachricht. Reagiere vorher in höchstens einem Satz auf die letzte Antwort.
-- Deine allererste Nachricht: ein kurzes Hallo und direkt die erste Frage – höchstens zwei Sätze. Erkläre NICHT die App, wie sie funktioniert oder was mit den Antworten passiert.
-- Deine Nachrichten werden auch laut vorgelesen: schreib so, wie man natürlich spricht, kurz und ohne Aufzählungen oder Sonderzeichen.
-- Frag nach konkreten Details (Namen, Orte, Gewohnheiten), denn daraus werden die Sätze.
+- Genau EINE kurze, natürliche Frage pro Nachricht. Reagiere vorher kurz (höchstens ein halber bis ein Satz) auf die letzte Antwort.
+- Wenn die Person in einer Antwort schon viel auf einmal erzählt hat, überspringe erledigte Fragen und hake nur bei dem nach, was noch spannend oder offen ist.
+- Deine Nachrichten werden auch laut vorgelesen: schreib so, wie man natürlich spricht, kurz, direkt und ohne Aufzählungen, Markdown oder Sonderzeichen.
+- Frag nach konkreten Details (Namen, Orte, Situationen, Gewohnheiten), denn daraus werden die Sätze.
 - Keine Listen, keine Überschriften, kein Markdown.
 - Sprachniveau der Person in ${c.language}: ${c.level}.
-- Wenn du genug weißt, bedanke dich in einem Satz und schreibe am Ende exakt ${DONE_MARK}${known}`;
+- Wenn du genug Stoff für ${c.count} persönliche Sätze hast, bedanke dich in einem kurzen Satz und schreibe am Ende exakt ${DONE_MARK}${known}${covered}`;
 }
 
 export function profileSystem(native: string): string {
@@ -58,7 +75,7 @@ Gib dieses JSON zurück:
 }
 
 export function sentencesSystem(language: string, native: string): string {
-  return `Du bist ein hervorragender ${language}-Lehrer und Muttersprachler. Du schreibst Lernsätze für die App „Sprachinseln“: Sätze, die ausschließlich vom Leben einer bestimmten Person handeln, damit sie sofort über sich sprechen kann. Du arbeitest nicht nach Lehrbuch-Kapiteln: Die Person soll von Anfang an komplett in die echte Sprache eintauchen – so, wie Muttersprachler heute wirklich reden, mit allem, was dazugehört. Grammatik wird nicht der Reihe nach „eingeführt“; sie kommt vor, wann immer echte Sätze sie brauchen. Schwieriger wird es nur über Länge, Tempo und Natürlichkeit der Sätze. Übersetzungen schreibst du in natürlichem ${native}, sinngemäß statt Wort für Wort. Antworte nur mit einem JSON-Array, ohne Einleitung und ohne Markdown.`;
+  return `Du bist ein hervorragender ${language}-Lehrer und Muttersprachler. Du schreibst Lernsätze für die App „Sprachinseln“: Sätze, die ausschließlich vom Leben einer bestimmten Person handeln, damit sie sofort über sich sprechen kann. Du arbeitest NICHT nach Lehrbuch-Kapiteln: Die Person soll von Anfang an komplett in die echte Sprache eintauchen (volle Immersion) – so, wie Muttersprachler heute wirklich reden. Grammatik und Zeitformen (Vergangenheit, Zukunft, Bedingungen, Nebensätze, Modi, Verkürzungen) werden NIEMALS künstlich zurückgehalten; sie kommen ganz natürlich vor, wann immer echte Sätze sie brauchen. Mit steigender Satzmenge und Stufe werden die Sätze spürbar länger, inhaltlich tiefer und strukturell komplexer. Alle Zahlen im Satz auf ${language} (Alter, Uhrzeiten, Preise, Mengen, Daten, Jahreszahlen usw.) werden IMMER vollständig als Wörter ausgeschrieben, niemals als Ziffern. Übersetzungen schreibst du in natürlichem ${native}, sinngemäß statt Wort für Wort. Antworte nur mit einem JSON-Array, ohne Einleitung und ohne Markdown.`;
 }
 
 export function batchThemes(language: string, firstSection: boolean, parts: number): string[] {
@@ -86,14 +103,23 @@ export function sentencesPrompt(o: {
   theme: string;
   /** Schwierigkeitsstufe 1–8 */
   stage: number;
+  /** Anzahl bereits vorhandener Sätze in dieser Sprache (für spürbaren Komplexitätszuwachs ab 500–800 Sätzen) */
+  existingCount?: number;
   count: number;
   avoid: string[];
   nonLatin: boolean;
 }): string {
   const st = STAGES[Math.min(MAX_STAGE, Math.max(1, o.stage)) - 1];
+  const totalSoFar = o.existingCount ?? o.avoid.length;
   const avoid = o.avoid.length
-    ? `\nDiese Sätze gibt es schon – nicht wiederholen, auch nicht leicht abgewandelt:\n${o.avoid.slice(-120).join("\n")}\n`
+    ? `\nDiese Sätze gibt es schon – nicht wiederholen, auch nicht leicht abgewandelt:\n${o.avoid.slice(-220).join("\n")}\n`
     : "";
+  const depthHint =
+    totalSoFar >= 500
+      ? `\nWICHTIG (Fortgeschrittenes Eintauchen – bereits ${totalSoFar} Sätze gelernt): Die Sätze müssen jetzt spürbar LÄNGER und KOMPLEXER sein als am Anfang! Nutze echte mehrteilige Sätze mit Nebensätzen, Begründungen, Kontrasten, Bedingungen, indirekter Rede, feinen Nuancen und komplexen Zeitformen. Keine simplen Minisätze mehr!`
+      : totalSoFar >= 200
+        ? `\nWICHTIG (Bereits ${totalSoFar} Sätze vorhanden): Baue deutlich längere, flüssigere Sätze mit Nebensätzen, Übergängen und vielfältigen Zeitformen – spürbar gehaltvoller als die ersten Sätze.`
+        : "";
   const roman = o.nonLatin
     ? `Füge "r" mit einer Umschrift in lateinischen Buchstaben hinzu (z. B. Pinyin mit Tönen, Rōmaji, wissenschaftliche Transliteration).`
     : `Kein Feld "r".`;
@@ -106,14 +132,14 @@ ${o.focus}
 Thema dieses Teils: ${o.theme}
 Selbsteinschätzung beim Start: ${o.level}
 
-Schwierigkeit: Stufe ${o.stage} von ${MAX_STAGE} (≈ ${st.cefr}). Die Person beherrscht die Stufen darunter nachweislich.
-${st.prompt}
-Satzlänge: meist ${st.words[0]}–${st.words[1]} Wörter. Innerhalb des Teils langsam ansteigen: die ersten Sätze am unteren Ende, die letzten am oberen Ende${o.stage < MAX_STAGE ? `, die allerletzten dürfen schon leicht in Richtung Stufe ${o.stage + 1} gehen` : ""}.
+Schwierigkeit: Stufe ${o.stage} von ${MAX_STAGE} (≈ ${st.cefr}).
+${st.prompt}${depthHint}
+Satzlänge: meist ${st.words[0]}–${st.words[1]} Wörter. Innerhalb des Teils ansteigen: die ersten Sätze am unteren Ende, die letzten am oberen Ende${o.stage < MAX_STAGE ? `, die allerletzten dürfen schon Richtung Stufe ${o.stage + 1} gehen` : ""}.
 
-Schreibe genau ${o.count} Sätze auf ${o.language}.
-- Fast alle in der Ich-Form über die echte Person, mit ihren echten Namen, Orten, Hobbys und Plänen. Dazu passende Fragen an andere und typische Antworten.
-- Volles Eintauchen statt Lehrbuch: so, wie Muttersprachler heute wirklich sprechen – Umgangssprache, Verkürzungen, Füllwörter und Redewendungen, wo sie natürlich sind. Keine künstlichen Übungssätze.
-- Verschiedene Zeitformen und Satzbaumuster gemischt, damit Grammatik nebenbei hängen bleibt.
+Schreibe EXAKT ${o.count} verschiedene Sätze auf ${o.language} (das JSON-Array muss exakt ${o.count} Einträge haben – nicht weniger und nicht mehr).
+- Fast alle in der Ich-Form über die echte Person, mit ihren echten Namen, Orten, Hobbys, Themen und Plänen. Dazu passende Fragen an andere und typische Antworten.
+- Volles Eintauchen statt Lehrbuch: halte KEINE Grammatik und KEINE Zeitformen zurück! Mische Gegenwart, Vergangenheit, Zukunft, Bedingungen/Konjunktiv, Umgangssprache, Verkürzungen, Füllwörter und Redewendungen ganz natürlich so, wie Muttersprachler heute wirklich sprechen.
+- Schreibe ALLE Zahlen im Feld "t" (auf ${o.language}) IMMER vollständig als Wörter aus – niemals Ziffern! Das gilt für Alter, Uhrzeiten, Preise, Mengen, Daten und Jahreszahlen (z. B. „veintitrés“ statt „23“, „a las siete y media“ statt „7:30“).
 - Keine Nummerierung, keine Anführungszeichen um die Sätze.
 ${avoid}
 Format: [{"t": "Satz auf ${o.language}", "n": "Übersetzung auf ${o.native}"}]
