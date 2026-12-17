@@ -8,21 +8,15 @@ import {
   playSentence,
   stopPlayback,
   unlockAudio,
-  voicesFor,
   wait,
-  bestVoice,
-  previewOpenAI,
-  previewGemini,
-  GEMINI_VOICES,
 } from "../audio";
-import { OPENAI_VOICES } from "./SettingsForm";
-import { audioUrl, deleteAudio, systemSay, systemVoices, type SystemVoice } from "../platform";
 import { langByCode, langLabel } from "../languages";
 import { t, sectionLabel } from "../i18n";
 import type { AudioProgress } from "../App";
 import Tutor from "./Tutor";
 import ProgressPanel, { LevelUp } from "./ProgressPanel";
 import SwipeSentenceRow from "./SwipeSentenceRow";
+import { GearIcon } from "./ConversationDock";
 import { computeProgress, withHistory } from "../progress";
 
 const RATES = [0.5, 0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5];
@@ -37,9 +31,6 @@ export default function SheetView({
   ensureAudio,
   audioJob,
   startAudioJob,
-  scoring,
-  rateProgress,
-  onDeleted,
   onOpenSettings,
 }: {
   data: AppData;
@@ -50,9 +41,6 @@ export default function SheetView({
   ensureAudio: (s: Sentence) => Promise<string | undefined>;
   audioJob?: AudioProgress;
   startAudioJob: () => void;
-  scoring: boolean;
-  rateProgress: () => void;
-  onDeleted: () => void;
   onOpenSettings?: () => void;
 }) {
   const [rate, setRate] = useState(() => Number(localStorage.getItem("si-rate")) || 1);
@@ -62,15 +50,13 @@ export default function SheetView({
   const [revealed, setRevealed] = useState<Set<string>>(new Set());
   const [current, setCurrent] = useState<string | null>(null);
   const [runningScope, setRunningScope] = useState<string | null>(null);
-  const [menu, setMenu] = useState(false);
-  const [voices, setVoices] = useState<SystemVoice[]>([]);
   const [question, setQuestion] = useState<string | null>(null);
   const [view, setView] = useState<"active" | "archive">("active");
   const [toast, setToast] = useState<{ id: string; archived: boolean } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const sheetListRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef(sheet);
   sheetRef.current = sheet;
   const rateRef = useRef(rate);
@@ -101,6 +87,26 @@ export default function SheetView({
     };
   }, []);
 
+  // Hover-Aktionen (z. B. Archiv-Button) beim schnellen Scrollen nicht aufflackern lassen
+  useEffect(() => {
+    let timer: number | null = null;
+    const onScroll = () => {
+      const el = sheetListRef.current;
+      if (!el) return;
+      if (!el.classList.contains("is-scrolling")) el.classList.add("is-scrolling");
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        el.classList.remove("is-scrolling");
+        timer = null;
+      }, 140);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, []);
+
   // Exakte Höhe der fixierten Kopfzeile messen, damit die Abspielleiste nie abgeschnitten wird
   useEffect(() => {
     const top = topRef.current;
@@ -120,25 +126,12 @@ export default function SheetView({
     };
   }, []);
 
-  // Menü beim Tippen außerhalb schließen
-  useEffect(() => {
-    if (!menu) return;
-    const onDown = (e: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false);
-    };
-    document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
-  }, [menu]);
-
   useEffect(() => {
     localStorage.setItem("si-rate", String(rate));
     localStorage.setItem("si-pause", String(pause));
   }, [rate, pause]);
 
-  useEffect(() => {
-    if (engine === "system") systemVoices().then((v) => setVoices(voicesFor(sheet.langCode, v)));
-    return () => stopPlayback();
-  }, [engine, sheet.langCode]);
+  useEffect(() => () => stopPlayback(), []);
 
   const fresh = (id: string) => allSentences(sheetRef.current).find((s) => s.id === id);
 
@@ -218,77 +211,6 @@ export default function SheetView({
   const progress = computeProgress(sheet);
   const dismissLevelUp = () => update((d) => mapSheet(d, sheet.id, (sh) => ({ ...sh, stageSeen: progress.current })));
 
-  const regenerateAudio = async (change?: { voice?: string; openaiVoice?: string; geminiVoice?: string }) => {
-    stopPlayback();
-    const names = all.map((s) => s.audio).filter(Boolean) as string[];
-    await deleteAudio(names);
-    update((d) =>
-      mapSheet(d, sheet.id, (sh) => ({
-        ...sh,
-        ...change,
-        sections: sh.sections.map((sec) => ({ ...sec, sentences: sec.sentences.map((x) => ({ ...x, audio: undefined })) })),
-      })),
-    );
-    setTimeout(startAudioJob, 600);
-  };
-
-  // Stimme erst probehören, dann übernehmen (Neu-Erzeugen kostet bei Cloud-Stimmen ggf. Geld)
-  const currentVoice =
-    engine === "system"
-      ? (sheet.voice ?? "")
-      : engine === "gemini"
-        ? (sheet.geminiVoice ?? data.settings.geminiVoice ?? "Kore")
-        : (sheet.openaiVoice ?? data.settings.openaiVoice);
-  const [pendingVoice, setPendingVoice] = useState<string | null>(null);
-  const shownVoice = pendingVoice ?? currentVoice;
-  const [previewing, setPreviewing] = useState(false);
-  const previewVoice = async (voice: string) => {
-    unlockAudio();
-    setPreviewing(true);
-    try {
-      if (engine === "system") {
-        const name = `${sheet.id}_probe_${Date.now()}.m4a`;
-        await systemSay(all[0]?.target ?? "Hola", voice || (await bestVoice(sheet.langCode)), name);
-        const a = new Audio(await audioUrl(name));
-        a.onended = () => deleteAudio([name]);
-        await a.play();
-      } else if (engine === "gemini") {
-        const url = await previewGemini(data.settings, sheet, voice);
-        const a = new Audio(url);
-        a.onended = () => URL.revokeObjectURL(url);
-        await a.play();
-      } else {
-        const url = await previewOpenAI(data.settings, sheet, voice);
-        const a = new Audio(url);
-        a.onended = () => URL.revokeObjectURL(url);
-        await a.play();
-      }
-    } catch (e) {
-      alert(String(e).replace(/^Error: /, ""));
-    } finally {
-      setPreviewing(false);
-    }
-  };
-  const applyVoice = () => {
-    if (pendingVoice === null) return;
-    regenerateAudio(
-      engine === "system"
-        ? { voice: pendingVoice }
-        : engine === "gemini"
-          ? { geminiVoice: pendingVoice }
-          : { openaiVoice: pendingVoice },
-    );
-    setPendingVoice(null);
-  };
-
-  const remove = async () => {
-    if (!confirm(t().confirmDelete(langName, all.length))) return;
-    stopPlayback();
-    await deleteAudio(all.map((s) => s.audio).filter(Boolean) as string[]);
-    update((d) => ({ ...d, sheets: d.sheets.filter((x) => x.id !== sheet.id) }));
-    onDeleted();
-  };
-
   const lang = langByCode(sheet.langCode);
   const tr = t();
   const RATING_LABEL = ["", tr.rate1, tr.rate2, tr.rate3];
@@ -318,54 +240,16 @@ export default function SheetView({
             <span className="label-desktop">{tr.addSentences}</span>
             <span className="label-mobile">{tr.addSentencesShort}</span>
           </button>
-          <div className="menu-wrap" ref={menuRef}>
-            <button className="icon-btn" onClick={() => setMenu((m) => !m)} aria-label={tr.more}>
-              ⋯
-            </button>
-            {menu && (
-              <div className="menu">
-                {engine !== "browser" && (
-                  <label>
-                    {tr.voice}
-                    <div className="row">
-                      <select value={shownVoice} onChange={(e) => setPendingVoice(e.target.value)}>
-                        {engine === "system" ? (
-                          <>
-                            <option value="">{tr.autoVoice}</option>
-                            {voices.map((v) => (
-                              <option key={v.name} value={v.name}>
-                                {v.name} · {v.locale}
-                              </option>
-                            ))}
-                          </>
-                        ) : engine === "gemini" ? (
-                          GEMINI_VOICES.map((v) => <option key={v}>{v}</option>)
-                        ) : (
-                          OPENAI_VOICES.map((v) => <option key={v}>{v}</option>)
-                        )}
-                      </select>
-                      <button className="btn ghost small" disabled={previewing} onClick={() => previewVoice(shownVoice)}>
-                        {previewing ? "…" : tr.preview}
-                      </button>
-                    </div>
-                    {engine === "system" && voices.length === 0 && <p className="status bad">{tr.noVoice(langName)}</p>}
-                    {pendingVoice !== null && pendingVoice !== currentVoice && (
-                      <button className="btn small apply-voice" onClick={applyVoice}>
-                        {tr.applyVoice}
-                      </button>
-                    )}
-                  </label>
-                )}
-                {engine !== "browser" && <button onClick={() => regenerateAudio()}>{tr.regenAudio}</button>}
-                <button disabled={scoring} onClick={rateProgress}>
-                  {scoring ? tr.rating : tr.rateProgress}
-                </button>
-                <button className="danger" onClick={remove}>
-                  {tr.deleteIsland}
-                </button>
-              </div>
-            )}
-          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenSettings}
+            disabled={!onOpenSettings}
+            title={tr.settings}
+            aria-label={tr.settings}
+          >
+            <GearIcon />
+          </button>
         </div>
       </header>
 
@@ -377,7 +261,7 @@ export default function SheetView({
         }}
         onDismiss={dismissLevelUp}
       />
-      <ProgressPanel sheet={sheet} full coaching={scoring} onCoach={rateProgress} />
+      <ProgressPanel sheet={sheet} full />
 
       <div className="playbar-dock">
         <div className="playbar">
@@ -470,7 +354,7 @@ export default function SheetView({
           </button>
         </div>
 
-        <div className="sentences-sheet">
+        <div className="sentences-sheet" ref={sheetListRef}>
           <div className="sentences-head" aria-hidden="true">
             <div className="cell">#</div>
             <div className="cell">{tr.audio}</div>

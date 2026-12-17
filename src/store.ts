@@ -20,11 +20,3 @@ export function mapSentence(d: AppData, sheetId: string, sentenceId: string, fn:
 }
 
 export const allSentences = (sh: Sheet) => sh.sections.flatMap((s) => s.sentences);
-
-/** Fingerabdruck der Ampel-Bewertungen, um zu erkennen, ob neu eingeschätzt werden sollte */
-export const ratingBasis = (sh: Sheet) => {
-  const all = allSentences(sh);
-  const c = [0, 0, 0, 0];
-  all.forEach((s) => c[s.rating]++);
-  return `${all.length}:${c.join(",")}:${sh.tutor.filter((m) => m.role === "user").length}`;
-};

@@ -66,14 +66,6 @@ export interface ChatMsg {
   content: string;
 }
 
-export interface Score {
-  value: number;
-  comment: string;
-  at: string;
-  /** Fingerabdruck der Bewertungen zum Zeitpunkt der Einschätzung */
-  basis: string;
-}
-
 export interface Sheet {
   id: string;
   language: string;
@@ -86,7 +78,6 @@ export interface Sheet {
   openaiVoice?: string;
   /** Eigene Gemini-Stimme für diese Insel */
   geminiVoice?: string;
-  score?: Score;
   tutor: ChatMsg[];
   /** Einstiegsstufe aus der Selbsteinschätzung */
   baseStage?: number;

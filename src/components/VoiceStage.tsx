@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../i18n";
 
 export type VoiceOrbState =
@@ -10,53 +10,23 @@ export type VoiceOrbState =
   | "thinking"
   | "speaking";
 
-const DOTS = [
-  0.14, 0.2, 0.34, 0.22, 0.16, 0.28, 0.56, 0.32, 0.18, 0.24, 0.16, 0.2, 0.18, 0.26, 0.2, 0.16, 0.24, 0.18, 0.16, 0.22,
-  0.38, 0.24, 0.16, 0.22, 0.14,
-];
-
-function buildWavePath(phase: number, level: number, bars: number[], active: boolean): string {
-  const width = 360;
-  const mid = 36;
-  const steps = 88;
-  const b0 = bars[0] ?? 0;
-  const b1 = bars[1] ?? 0;
-  const b2 = bars[2] ?? 0;
-  const b3 = bars[3] ?? 0;
-  const b4 = bars[4] ?? 0;
-  const energy = active ? Math.max(0.24, Math.min(1.15, level * 1.15 + (b1 + b2 + b3) * 0.28)) : 0.08;
-  let d = "";
-  for (let i = 0; i <= steps; i++) {
-    const u = i / steps;
-    const x = u * width;
-    const env = Math.pow(Math.sin(Math.PI * u), 1.85);
-    const w1 = Math.sin(u * Math.PI * 6.5 - phase) * (12 + b2 * 18);
-    const w2 = Math.sin(u * Math.PI * 11.5 + phase * 1.45) * (6 + (b1 + b3) * 8);
-    const w3 = Math.cos(u * Math.PI * 4.2 - phase * 0.7) * (4 + (b0 + b4) * 5);
-    const y = mid + env * energy * (w1 + w2 + w3) * 0.72;
-    d += i === 0 ? `M ${x.toFixed(1)} ${y.toFixed(1)}` : ` L ${x.toFixed(1)} ${y.toFixed(1)}`;
-  }
-  return d;
-}
-
 /**
- * Kompakte, ruhige Audio-Welle (ohne Erklärungstext):
- *  - Aktiv: leuchtend blaue Live-Welle
- *  - Pausiert: ruhige gepunktete Linie
+ * Lebendige Nebel-/Rauch-Kugel (ersetzt im Sprechmodus das Eingabefeld):
+ * - Im Inneren ziehen sichtbare, weiche Nebel- und Rauchschwaden langsam umher
+ * - Beim Reden pulsiert der Kreis sanft und langsam mit der Stimme mit
+ * - Antippen schaltet das Mikrofon stumm / wieder aktiv (ohne die KI zu stoppen)
  */
 export default function VoiceStage({
   state,
   level,
-  bars,
   downloadProgress,
-  compact = false,
   error,
   onWaveClick,
   onRetry,
 }: {
   state: VoiceOrbState;
   level: number;
-  bars: number[];
+  bars?: number[];
   downloadProgress: number;
   compact?: boolean;
   error?: string;
@@ -65,26 +35,43 @@ export default function VoiceStage({
 }) {
   const L = t();
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const gradId = `convWaveGrad-${uid}`;
-  const glowId = `convWaveGlow-${uid}`;
-  const isWaveActive =
+  const filterId = `mistFog-${uid}`;
+  const clipId = `mistClip-${uid}`;
+  const isActive =
     state === "listening" || state === "speaking" || state === "thinking" || state === "transcribing";
-  const [phase, setPhase] = useState(0);
+  const isMuted = state === "idle";
 
+  const targetLevelRef = useRef(0);
+  targetLevelRef.current =
+    state === "listening" || state === "speaking"
+      ? Math.min(1, level)
+      : state === "thinking" || state === "transcribing"
+        ? 0.25
+        : 0;
+
+  const [pulse, setPulse] = useState(0);
+
+  // Langsames, organisches Nachführen der Sprachlautstärke (weiches Atmen statt Zappeln)
   useEffect(() => {
-    if (!isWaveActive) return;
     let raf = 0;
-    let last = performance.now();
+    let smooth = 0;
+    let t0 = performance.now();
     const tick = (now: number) => {
-      const dt = Math.min(50, now - last) / 1000;
-      last = now;
-      const speed = state === "listening" ? 4.4 : state === "speaking" ? 3.3 : 2.2;
-      setPhase((p) => (p + dt * speed) % (Math.PI * 200));
+      const dt = Math.min(0.05, (now - t0) / 1000);
+      t0 = now;
+      const target = targetLevelRef.current;
+      const rate = target > smooth ? 3.8 : 1.8;
+      smooth += (target - smooth) * Math.min(1, dt * rate);
+      setPulse(smooth);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [isWaveActive, state]);
+  }, []);
+
+  const scale = 1 + pulse * 0.14;
+  const haloScale = 1 + pulse * 0.28;
+  const haloOpacity = isMuted ? 0.34 : 0.45 + pulse * 0.42;
 
   const statusText =
     state === "downloading"
@@ -101,49 +88,65 @@ export default function VoiceStage({
                 ? L.voiceTranscribing
                 : L.convMicOff;
 
-  const wavePath = isWaveActive
-    ? buildWavePath(phase, state === "thinking" || state === "transcribing" ? 0.3 : level, bars, true)
-    : "";
-
-  const interactive = state === "idle" || state === "listening" || state === "speaking";
+  const interactive = state === "idle" || state === "listening" || state === "speaking" || state === "thinking";
 
   return (
-    <div className={`conv-wave-strip ${compact ? "compact" : ""} ${isWaveActive ? "active" : "paused"}`}>
+    <div className={`conv-orb-zone ${isActive ? "active" : "muted"} ${state}`}>
       <button
         type="button"
-        className={`conv-wave-wrap ${isWaveActive ? "active" : "paused"}`}
+        className={`mist-orb-btn ${isMuted ? "is-muted" : ""} ${state}`}
         onClick={interactive ? onWaveClick : undefined}
         disabled={!interactive || !onWaveClick}
-        aria-label={state === "listening" ? L.voiceTapToStop : L.voiceTapToSpeak}
+        aria-label={statusText}
+        title={statusText}
       >
-        {isWaveActive ? (
-          <svg className="conv-wave-svg" viewBox="0 0 360 72" preserveAspectRatio="none" aria-hidden="true">
+        <span
+          className="mist-halo"
+          aria-hidden="true"
+          style={{ transform: `scale(${haloScale.toFixed(3)})`, opacity: haloOpacity.toFixed(3) }}
+        />
+        <span
+          className="mist-orb"
+          aria-hidden="true"
+          style={{ transform: `scale(${scale.toFixed(3)})` }}
+        >
+          {/* SVG-Nebeltextur + organische Rauchschwaden */}
+          <svg className="mist-svg" viewBox="0 0 120 120" aria-hidden="true">
             <defs>
-              <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#5cc3ff" stopOpacity="0" />
-                <stop offset="16%" stopColor="#5cc3ff" stopOpacity="0.55" />
-                <stop offset="50%" stopColor="#86d6ff" stopOpacity="1" />
-                <stop offset="84%" stopColor="#5cc3ff" stopOpacity="0.55" />
-                <stop offset="100%" stopColor="#5cc3ff" stopOpacity="0" />
-              </linearGradient>
-              <filter id={glowId} x="-10%" y="-40%" width="120%" height="180%">
-                <feGaussianBlur stdDeviation="3.5" result="blur" />
-                <feMerge>
-                  <feMergeNode in="blur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
+              <filter id={filterId} x="-30%" y="-30%" width="160%" height="160%">
+                <feTurbulence type="fractalNoise" baseFrequency="0.028 0.042" numOctaves="3" seed="7" result="noise" />
+                <feDisplacementMap in="SourceGraphic" in2="noise" scale="18" xChannelSelector="R" yChannelSelector="G" />
+                <feGaussianBlur stdDeviation="2.6" />
               </filter>
+              <clipPath id={clipId}>
+                <circle cx="60" cy="60" r="58" />
+              </clipPath>
             </defs>
-            <path d={wavePath} className="conv-wave-glow" stroke={`url(#${gradId})`} filter={`url(#${glowId})`} />
-            <path d={wavePath} className="conv-wave-line" stroke={`url(#${gradId})`} />
+            <g clipPath={`url(#${clipId})`} filter={`url(#${filterId})`}>
+              <g className="mist-wisp w1">
+                <path
+                  d="M -10 74 C 16 42, 46 34, 72 52 C 94 67, 110 56, 132 34 L 132 104 L -10 104 Z"
+                  fill="rgba(147, 197, 253, 0.52)"
+                />
+              </g>
+              <g className="mist-wisp w2">
+                <path
+                  d="M -14 48 C 18 24, 52 72, 84 44 C 102 28, 118 46, 134 62 L 134 114 L -14 114 Z"
+                  fill="rgba(226, 240, 255, 0.46)"
+                />
+              </g>
+              <g className="mist-wisp w3">
+                <ellipse cx="44" cy="44" rx="34" ry="18" fill="rgba(255, 255, 255, 0.44)" />
+                <ellipse cx="82" cy="76" rx="30" ry="16" fill="rgba(96, 165, 250, 0.56)" />
+              </g>
+            </g>
           </svg>
-        ) : (
-          <div className="conv-wave-rest" aria-hidden="true">
-            {DOTS.map((h, i) => (
-              <span key={i} style={{ height: `${Math.round(h * 24)}px` }} />
-            ))}
-          </div>
-        )}
+
+          <span className="mist-layer m1" />
+          <span className="mist-layer m2" />
+          <span className="mist-core" style={{ opacity: (0.4 + pulse * 0.48).toFixed(2) }} />
+          <span className="mist-sheen" />
+        </span>
       </button>
 
       {state === "downloading" && (
@@ -152,14 +155,16 @@ export default function VoiceStage({
         </div>
       )}
 
-      <div className={`conv-wave-pill ${error ? "bad" : isWaveActive ? "live" : ""}`}>
-        {error || statusText}
-        {error && onRetry && (
-          <button type="button" className="conv-inline-retry" onClick={onRetry}>
-            {L.retry}
-          </button>
-        )}
-      </div>
+      {error && (
+        <div className="conv-wave-pill bad">
+          {error}
+          {onRetry && (
+            <button type="button" className="conv-inline-retry" onClick={onRetry}>
+              {L.retry}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

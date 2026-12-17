@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppData, Sentence, Sheet } from "./types";
-import { isTauri, loadData, osName, saveData } from "./platform";
+import { deleteAudio, isTauri, loadData, osName, saveData } from "./platform";
 import { ensureSttModel } from "./stt";
-import { mapSentence, mapSheet, ratingBasis, allSentences, type Updater } from "./store";
-import { generateAudio, setOs, effectiveEngine } from "./audio";
-import { complete, extractJson } from "./llm";
-import { scorePrompt, scoreSystem } from "./prompts";
+import { mapSentence, allSentences, type Updater } from "./store";
+import { generateAudio, setOs, effectiveEngine, stopPlayback } from "./audio";
 import { setUiLang, t } from "./i18n";
-import { computeProgress } from "./progress";
 import Home from "./components/Home";
 import SheetView from "./components/SheetView";
 import Interview, { type InterviewMode } from "./components/Interview";
@@ -27,7 +24,6 @@ export default function App() {
   const [interview, setInterview] = useState<InterviewMode | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [audioJobs, setAudioJobs] = useState<Record<string, AudioProgress>>({});
-  const [scoring, setScoring] = useState<Record<string, boolean>>({});
   const dataRef = useRef<AppData | null>(null);
   dataRef.current = data;
   const running = useRef(new Set<string>());
@@ -101,46 +97,34 @@ export default function App() {
     [ensureAudio],
   );
 
-  /** Fortschritt 0–100 % von der KI einschätzen lassen */
-  const rateProgress = useCallback(
+  const closeSheet = () => setOpenSheet(null);
+
+  /** Eine gesamte Sprachinsel inkl. gespeicherter Audiodateien löschen */
+  const deleteSheet = useCallback(
     async (sheetId: string) => {
-      const d = dataRef.current;
-      const sheet = d?.sheets.find((s) => s.id === sheetId);
-      if (!d || !sheet || running.current.has(`score-${sheetId}`)) return;
-      running.current.add(`score-${sheetId}`);
-      setScoring((s) => ({ ...s, [sheetId]: true }));
-      try {
-        const userMsgs = sheet.tutor.filter((m) => m.role === "user").map((m) => m.content);
-        const answer = await complete(d.settings, scoreSystem(d.settings.nativeLanguage), [
-          { role: "user", content: scorePrompt(sheet, userMsgs) },
-        ]);
-        const json = extractJson<{ comment: string }>(answer);
-        // Die Zahl kommt nicht von der KI, sondern aus den eigenen Bewertungen
-        const value = computeProgress(sheet).percent;
-        update((x) =>
-          mapSheet(x, sheetId, (sh) => ({
-            ...sh,
-            score: { value, comment: String(json.comment ?? ""), at: new Date().toISOString(), basis: ratingBasis(sh) },
-          })),
-        );
-      } catch (e) {
-        console.error(e);
-      } finally {
-        running.current.delete(`score-${sheetId}`);
-        setScoring((s) => ({ ...s, [sheetId]: false }));
+      const target = dataRef.current?.sheets.find((s) => s.id === sheetId);
+      stopPlayback();
+      if (target) {
+        const audioNames = allSentences(target)
+          .map((s) => s.audio)
+          .filter(Boolean) as string[];
+        try {
+          await deleteAudio(audioNames);
+        } catch (e) {
+          console.error(e);
+        }
       }
+      update((d) => ({ ...d, sheets: d.sheets.filter((x) => x.id !== sheetId) }));
+      setOpenSheet((cur) => (cur === sheetId ? null : cur));
+      setAudioJobs((j) => {
+        if (!(sheetId in j)) return j;
+        const next = { ...j };
+        delete next[sheetId];
+        return next;
+      });
     },
     [update],
   );
-
-  const closeSheet = () => {
-    const sheet = data?.sheets.find((s) => s.id === openSheet);
-    // Beim Verlassen neu einschätzen, wenn sich etwas geändert hat
-    if (sheet && allSentences(sheet).some((s) => s.rating) && sheet.score?.basis !== ratingBasis(sheet)) {
-      rateProgress(sheet.id);
-    }
-    setOpenSheet(null);
-  };
 
   // Nach dem Interview erst starten, wenn der neue Abschnitt im Zustand angekommen ist
   const [afterInterview, setAfterInterview] = useState<string | null>(null);
@@ -150,8 +134,7 @@ export default function App() {
     if (!sheet) return;
     setAfterInterview(null);
     startAudioJob(sheet.id);
-    rateProgress(sheet.id);
-  }, [afterInterview, data, startAudioJob, rateProgress]);
+  }, [afterInterview, data, startAudioJob]);
 
   const onInterviewDone = (sheetId: string) => {
     setInterview(null);
@@ -181,9 +164,6 @@ export default function App() {
           ensureAudio={(s) => ensureAudio(sheet.id, s)}
           audioJob={audioJobs[sheet.id]}
           startAudioJob={() => startAudioJob(sheet.id)}
-          scoring={!!scoring[sheet.id]}
-          rateProgress={() => rateProgress(sheet.id)}
-          onDeleted={() => setOpenSheet(null)}
           onOpenSettings={() => setSettingsOpen(true)}
         />
       ) : (
@@ -194,9 +174,8 @@ export default function App() {
             startAudioJob(id);
           }}
           onNew={() => setInterview({ kind: "language" })}
+          onDelete={deleteSheet}
           onSettings={() => setSettingsOpen(true)}
-          scoring={scoring}
-          rateProgress={rateProgress}
         />
       )}
       {interview && (
@@ -209,7 +188,15 @@ export default function App() {
           onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
-      {settingsOpen && <SettingsPanel data={data} update={update} onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <SettingsPanel
+          data={data}
+          sheet={sheet}
+          update={update}
+          onStartAudioJob={startAudioJob}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
       <UpdateBanner
         beforeInstall={async () => {
           // Noch nicht gespeicherte Änderungen (Entprellung) vor dem Neustart sichern

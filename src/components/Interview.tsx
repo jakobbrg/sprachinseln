@@ -19,7 +19,7 @@ import { canTalk, speakText, stopSpeaking, unlockSpeechAudio } from "../speech";
 import { hasNativeSpeechRecognition, startStreamVoice, type StreamVoiceSession } from "../liveSpeech";
 import { ensureSttModel, getSttStatus, onSttStatus, supportsParakeet, type SttStatus } from "../stt";
 import VoiceStage, { type VoiceOrbState } from "./VoiceStage";
-import { ConversationDock, GearIcon, MenuLinesIcon, SendPlaneIcon } from "./ConversationDock";
+import { BackChevronIcon, ConversationDock, GearIcon, SendPlaneIcon } from "./ConversationDock";
 
 export type InterviewMode = { kind: "language" } | { kind: "section"; sheetId: string };
 
@@ -98,12 +98,10 @@ export default function Interview({
 
   // ---- Sprechen, 0-MB Live-Spracherkennung & unsichtbare Barge-In-Merge-Queue
   const talk = canTalk(s);
-  const [voice, setVoice] = useState(s.voiceInterview && talk);
+  const [voice, setVoice] = useState(false);
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
-  const [audioMuted, setAudioMuted] = useState(false);
   const audioMutedRef = useRef(false);
-  audioMutedRef.current = audioMuted;
   const [micActive, setMicActive] = useState(false);
   const micActiveRef = useRef(false);
   micActiveRef.current = micActive;
@@ -463,21 +461,6 @@ export default function Interview({
     }
   };
 
-  const handleSpeakerClick = () => {
-    const nextMuted = !audioMuted;
-    setAudioMuted(nextMuted);
-    if (nextMuted) {
-      stopTtsQueue();
-    } else {
-      const last = [...messagesRef.current].reverse().find((m) => m.role === "assistant")?.content;
-      if (last) {
-        unlockSpeechAudio();
-        const my = turnTokenRef.current;
-        enqueueTts(last, my);
-      }
-    }
-  };
-
   const answers = messages.filter((m) => m.role === "user").length;
   // Bereits ab 1 echten Antwort darf man Sätze erstellen (kein Zwang zu 3+ Runden!)
   const canCreate = !busy && answers >= 1;
@@ -654,13 +637,6 @@ export default function Interview({
   };
 
   const L = t();
-  const micDockLabel = micActive
-    ? L.convMicActive
-    : speaking
-      ? L.voiceSpeaking
-      : busy
-        ? L.voiceThinking
-        : L.convMuted;
 
   if (phase === "chat") {
     return (
@@ -669,13 +645,12 @@ export default function Interview({
           <header className="conv-head">
             <button
               type="button"
-              className="conv-head-btn"
-              onClick={() => talk && toggleVoice(!voice)}
-              disabled={!talk}
-              title={voice ? L.textSwitch : L.voiceSwitch}
-              aria-label={voice ? L.textSwitch : L.voiceSwitch}
+              className="conv-head-btn back"
+              onClick={closeAll}
+              title={L.back}
+              aria-label={L.back}
             >
-              <MenuLinesIcon />
+              <BackChevronIcon />
             </button>
             <div className="conv-head-title">
               <span>{voice ? L.convTitleVoice : L.convTitleText}</span>
@@ -692,24 +667,8 @@ export default function Interview({
             </button>
           </header>
 
-          <div className="conv-body">
-            {/* Linke Hauptspalte (auf Mobil volle Breite): Live-Welle oben + scrollbarer WhatsApp-Chat */}
+          <div className="conv-body single">
             <div className="conv-chat-col">
-              {voice && (
-                <div className="conv-wave-mobile">
-                  <VoiceStage
-                    compact
-                    state={orbState}
-                    level={audioLevel}
-                    bars={audioBars}
-                    downloadProgress={stt.progress}
-                    error={micErr}
-                    onWaveClick={handleMicClick}
-                    onRetry={() => startMicLoop()}
-                  />
-                </div>
-              )}
-
               <div className="conv-chat-list" ref={listRef}>
                 {messages.map((m, i) => (
                   <div key={i} className={`conv-bubble ${m.role}`}>
@@ -765,101 +724,82 @@ export default function Interview({
                 )}
               </div>
 
-              {/* Eingabefeld: im Textmodus immer da, auf Desktop auch im Sprachmodus zum direkten Mittippen */}
-              <div className={`conv-input-wrap ${voice ? "desktop-only-input" : ""}`}>
-                <div className="conv-input-pill">
+              {answers >= 1 && (
+                <div className="conv-ready-bar">
+                  <span className="conv-ready-hint">{finished ? L.knowsEnough : `${answers}`}</span>
                   <button
                     type="button"
-                    className="conv-input-plus"
-                    onClick={() => (canCreate ? generate() : inputRef.current?.focus())}
-                    title={canCreate ? L.createN(count) : L.addMore}
-                    aria-label={canCreate ? L.createN(count) : L.addMore}
+                    className={`conv-create-btn ${finished ? "pulse" : ""}`}
+                    disabled={!canCreate}
+                    onClick={generate}
                   >
-                    +
-                  </button>
-                  <textarea
-                    ref={inputRef}
-                    rows={1}
-                    value={input}
-                    placeholder={finished ? L.addMore : L.convInputPh}
-                    onChange={(e) => setInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        sendMessage();
-                      }
-                    }}
-                    disabled={busy}
-                  />
-                  <button
-                    type="button"
-                    className="conv-send-btn"
-                    onClick={() => sendMessage()}
-                    disabled={busy || !input.trim()}
-                    aria-label={L.send}
-                    title={L.send}
-                  >
-                    <SendPlaneIcon />
+                    {L.createN(count)}
                   </button>
                 </div>
-              </div>
-            </div>
-
-            {/* Rechte Desktop-Spalte: ruhige Welle + Sätze-erstellen-CTA */}
-            <aside className="conv-side-col">
-              <VoiceStage
-                state={orbState}
-                level={audioLevel}
-                bars={audioBars}
-                downloadProgress={stt.progress}
-                error={micErr}
-                onWaveClick={handleMicClick}
-                onRetry={() => startMicLoop()}
-              />
-              {answers >= 1 && (
-                <button
-                  type="button"
-                  className={`conv-create-btn side ${finished ? "pulse" : ""}`}
-                  disabled={!canCreate}
-                  onClick={generate}
-                >
-                  {L.createN(count)}
-                </button>
               )}
-            </aside>
-          </div>
 
-          {answers >= 1 && (
-            <div className="conv-ready-bar mobile-only-bar">
-              <span className="conv-ready-hint">{finished ? L.knowsEnough : `${answers}`}</span>
-              <button
-                type="button"
-                className={`conv-create-btn ${finished ? "pulse" : ""}`}
-                disabled={!canCreate}
-                onClick={generate}
-              >
-                {L.createN(count)}
-              </button>
+              {voice ? (
+                <VoiceStage
+                  state={orbState}
+                  level={audioLevel}
+                  bars={audioBars}
+                  downloadProgress={stt.progress}
+                  error={micErr}
+                  onWaveClick={handleMicClick}
+                  onRetry={() => startMicLoop()}
+                />
+              ) : (
+                <div className="conv-input-wrap">
+                  <div className="conv-input-pill">
+                    <button
+                      type="button"
+                      className="conv-input-plus"
+                      onClick={() => (canCreate ? generate() : inputRef.current?.focus())}
+                      title={canCreate ? L.createN(count) : L.addMore}
+                      aria-label={canCreate ? L.createN(count) : L.addMore}
+                    >
+                      +
+                    </button>
+                    <textarea
+                      ref={inputRef}
+                      rows={1}
+                      value={input}
+                      placeholder={finished ? L.addMore : L.convInputPh}
+                      onChange={(e) => setInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          sendMessage();
+                        }
+                      }}
+                      disabled={busy}
+                    />
+                    <button
+                      type="button"
+                      className="conv-send-btn"
+                      onClick={() => sendMessage()}
+                      disabled={busy || !input.trim()}
+                      aria-label={L.send}
+                      title={L.send}
+                    >
+                      <SendPlaneIcon />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
-          )}
+          </div>
 
           <ConversationDock
             settings={s}
             mode={voice ? "voice" : "text"}
             canVoice={talk}
-            micActive={micActive}
-            micBusy={busy && !micActive}
-            micLabel={micDockLabel}
-            audioMuted={audioMuted}
             plusTitle={L.createN(count)}
             plusActive={finished || canCreate}
             plusDisabled={!canCreate}
             onPlus={generate}
             onOpenSettings={onOpenSettings}
-            onMicClick={handleMicClick}
             onModeChange={(next) => toggleVoice(next === "voice")}
-            onSpeakerClick={handleSpeakerClick}
-            onClose={closeAll}
           />
         </div>
       </div>

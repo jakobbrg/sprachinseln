@@ -1,7 +1,7 @@
 import type { Settings } from "../types";
 import { t } from "../i18n";
 
-/** Kurzer, lesbarer Modellname für die Pill in der unteren Leiste (z. B. „Gemini“, „Opus“, „GPT-5“) */
+/** Kurzer, lesbarer Modellname für die Pill in der unteren Leiste (z. B. „Hydrogen“, „Opus“, „GPT-5“) */
 export function shortModelLabel(s: Settings): string {
   switch (s.provider) {
     case "gemini-api": {
@@ -41,51 +41,23 @@ export function GearIcon() {
   );
 }
 
-export function MenuLinesIcon() {
+/** Klassischer iPhone-Zurück-Pfeil (iOS chevron.left) */
+export function BackChevronIcon() {
   return (
-    <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
-      <line x1="4" y1="9" x2="20" y2="9" />
-      <line x1="4" y1="15" x2="15" y2="15" />
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M15 5 8 12l7 7" />
     </svg>
   );
 }
 
-export function MicIcon({ off = false, size = 24 }: { off?: boolean; size?: number }) {
+/** Blauer Soundwave-Knopf (4 weiße abgerundete Balken) für den Sprechmodus */
+export function VoiceWaveIcon() {
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="9" y="3" width="6" height="11" rx="3" />
-      <path d="M5 11a7 7 0 0 0 14 0" />
-      <line x1="12" y1="18" x2="12" y2="21" />
-      <line x1="9" y1="21" x2="15" y2="21" />
-      {off && <line x1="3" y1="3" x2="21" y2="21" />}
-    </svg>
-  );
-}
-
-export function KeyboardIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2.5" y="5.5" width="19" height="13" rx="2.5" />
-      <path d="M6.5 9.5h.01M10 9.5h.01M14 9.5h.01M17.5 9.5h.01M6.5 12.5h.01M10 12.5h.01M14 12.5h.01M17.5 12.5h.01M8 15.5h8" />
-    </svg>
-  );
-}
-
-export function SpeakerIcon({ muted = false }: { muted?: boolean }) {
-  return (
-    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-      {muted ? (
-        <>
-          <line x1="22" y1="9" x2="16" y2="15" />
-          <line x1="16" y1="9" x2="22" y2="15" />
-        </>
-      ) : (
-        <>
-          <path d="M15.5 8.5a5 5 0 0 1 0 7" />
-          <path d="M18.8 5.8a9 9 0 0 1 0 12.4" />
-        </>
-      )}
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+      <rect x="4.5" y="9.4" width="2.4" height="5.2" rx="1.2" />
+      <rect x="9.1" y="5.2" width="2.4" height="13.6" rx="1.2" />
+      <rect x="13.7" y="7.1" width="2.4" height="9.8" rx="1.2" />
+      <rect x="18.3" y="9.8" width="2.4" height="4.4" rx="1.2" />
     </svg>
   );
 }
@@ -99,50 +71,37 @@ export function SendPlaneIcon() {
 }
 
 /**
- * Einheitliche untere Steuerleiste für Unterhaltung (Sprache) & Text-Chat:
- *  [+]  [Modell ⇅]  [Mikrofon-Kreis ODER Tastatur/Mikro-Umschalter]  [🔊]  [✕]
+ * Minimalistische untere Steuerleiste:
+ *  Links:  [+]  [Modell ⇅]
+ *  Rechts: Blauer Soundwave-Knopf (startet Sprechmodus) → wird im Sprechmodus zum weißen [✕] (beendet nur Sprechmodus)
  */
 export function ConversationDock({
   settings,
   mode,
   canVoice,
-  micActive,
-  micBusy,
-  micLabel,
-  audioMuted,
   plusTitle,
   plusActive,
   plusDisabled,
   onPlus,
   onOpenSettings,
-  onMicClick,
   onModeChange,
-  onSpeakerClick,
-  onClose,
 }: {
   settings: Settings;
   mode: "voice" | "text";
   canVoice: boolean;
-  micActive: boolean;
-  micBusy?: boolean;
-  micLabel: string;
-  audioMuted: boolean;
   plusTitle: string;
   plusActive?: boolean;
   plusDisabled?: boolean;
   onPlus: () => void;
   onOpenSettings?: () => void;
-  onMicClick: () => void;
   onModeChange: (next: "voice" | "text") => void;
-  onSpeakerClick: () => void;
-  onClose: () => void;
 }) {
   const L = t();
   const model = shortModelLabel(settings);
 
   return (
     <div className="conv-dock">
-      <div className="conv-dock-row">
+      <div className="conv-dock-row simple">
         <div className="conv-dock-side left">
           <button
             type="button"
@@ -166,68 +125,31 @@ export function ConversationDock({
           </button>
         </div>
 
-        <div className="conv-dock-center">
+        <div className="conv-dock-side right">
           {mode === "voice" ? (
             <button
               type="button"
-              className={`conv-mic-main ${micActive ? "active" : "muted"} ${micBusy && !micActive ? "working" : ""}`}
-              onClick={onMicClick}
-              aria-label={micLabel}
-              title={micLabel}
+              className="conv-close-btn"
+              onClick={() => onModeChange("text")}
+              title={L.textSwitch}
+              aria-label={L.textSwitch}
             >
-              <MicIcon off={!micActive} size={26} />
+              ✕
             </button>
           ) : (
-            <div className="conv-mode-pill" role="tablist" aria-label={L.convTitleText}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected="true"
-                className="on"
-                onClick={() => onModeChange("text")}
-                aria-label={L.convTitleText}
-                title={L.convTitleText}
-              >
-                <KeyboardIcon />
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected="false"
-                disabled={!canVoice}
-                onClick={() => onModeChange("voice")}
-                aria-label={L.voiceSwitch}
-                title={canVoice ? L.voiceSwitch : L.micNeedsKey}
-              >
-                <MicIcon off={!canVoice} size={18} />
-              </button>
-            </div>
+            <button
+              type="button"
+              className="conv-voice-btn"
+              disabled={!canVoice}
+              onClick={() => onModeChange("voice")}
+              title={canVoice ? L.voiceSwitch : L.micNeedsKey}
+              aria-label={L.voiceSwitch}
+            >
+              <VoiceWaveIcon />
+            </button>
           )}
         </div>
-
-        <div className="conv-dock-side right">
-          <button
-            type="button"
-            className={`conv-icon-plain ${audioMuted ? "is-muted" : ""}`}
-            onClick={onSpeakerClick}
-            title={audioMuted ? L.convAudioOff : L.convAudioOn}
-            aria-label={audioMuted ? L.convAudioOff : L.convAudioOn}
-          >
-            <SpeakerIcon muted={audioMuted} />
-          </button>
-          <button
-            type="button"
-            className="conv-close-btn"
-            onClick={onClose}
-            title={L.close}
-            aria-label={L.close}
-          >
-            ✕
-          </button>
-        </div>
       </div>
-
-      <div className="conv-dock-label">{mode === "voice" ? micLabel : L.convTitleText}</div>
     </div>
   );
 }

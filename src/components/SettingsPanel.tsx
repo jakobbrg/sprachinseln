@@ -1,14 +1,123 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AppData, Sheet } from "../types";
-import type { Updater } from "../store";
-import SettingsForm from "./SettingsForm";
+import { allSentences, mapSheet, type Updater } from "../store";
+import {
+  bestVoice,
+  effectiveEngine,
+  GEMINI_VOICES,
+  previewGemini,
+  previewOpenAI,
+  stopPlayback,
+  unlockAudio,
+  voicesFor,
+} from "../audio";
+import { audioUrl, deleteAudio, systemSay, systemVoices, type SystemVoice } from "../platform";
+import { langLabel } from "../languages";
+import SettingsForm, { OPENAI_VOICES } from "./SettingsForm";
 import { t } from "../i18n";
 
-export default function SettingsPanel({ data, update, onClose }: { data: AppData; update: Updater; onClose: () => void }) {
+export default function SettingsPanel({
+  data,
+  sheet,
+  update,
+  onStartAudioJob,
+  onClose,
+}: {
+  data: AppData;
+  sheet?: Sheet;
+  update: Updater;
+  onStartAudioJob?: (sheetId: string) => void;
+  onClose: () => void;
+}) {
   const [draft, setDraft] = useState(data.settings);
   const [backupMsg, setBackupMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [voices, setVoices] = useState<SystemVoice[]>([]);
+  const [pendingVoice, setPendingVoice] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const tr = t();
+
+  const engine = effectiveEngine(draft);
+  const langName = sheet ? langLabel(sheet.langCode, sheet.language) : "";
+
+  useEffect(() => {
+    setPendingVoice(null);
+  }, [engine, sheet?.id]);
+
+  useEffect(() => {
+    if (sheet && engine === "system") {
+      systemVoices().then((v) => setVoices(voicesFor(sheet.langCode, v)));
+    }
+  }, [engine, sheet?.langCode]);
+
+  const currentVoice = !sheet
+    ? ""
+    : engine === "system"
+      ? (sheet.voice ?? "")
+      : engine === "gemini"
+        ? (sheet.geminiVoice ?? draft.geminiVoice ?? "Kore")
+        : (sheet.openaiVoice ?? draft.openaiVoice);
+  const shownVoice = pendingVoice ?? currentVoice;
+
+  const previewVoice = async (voice: string) => {
+    if (!sheet) return;
+    unlockAudio();
+    setPreviewing(true);
+    try {
+      const sample = allSentences(sheet)[0]?.target ?? "Hola";
+      if (engine === "system") {
+        const name = `${sheet.id}_probe_${Date.now()}.m4a`;
+        await systemSay(sample, voice || (await bestVoice(sheet.langCode)), name);
+        const a = new Audio(await audioUrl(name));
+        a.onended = () => deleteAudio([name]);
+        await a.play();
+      } else if (engine === "gemini") {
+        const url = await previewGemini(draft, sheet, voice);
+        const a = new Audio(url);
+        a.onended = () => URL.revokeObjectURL(url);
+        await a.play();
+      } else {
+        const url = await previewOpenAI(draft, sheet, voice);
+        const a = new Audio(url);
+        a.onended = () => URL.revokeObjectURL(url);
+        await a.play();
+      }
+    } catch (e) {
+      alert(String(e).replace(/^Error: /, ""));
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  const regenerateAudio = async (change?: { voice?: string; openaiVoice?: string; geminiVoice?: string }) => {
+    if (!sheet) return;
+    stopPlayback();
+    const names = allSentences(sheet)
+      .map((s) => s.audio)
+      .filter(Boolean) as string[];
+    await deleteAudio(names);
+    update((d) =>
+      mapSheet({ ...d, settings: draft }, sheet.id, (sh) => ({
+        ...sh,
+        ...change,
+        sections: sh.sections.map((sec) => ({ ...sec, sentences: sec.sentences.map((x) => ({ ...x, audio: undefined })) })),
+      })),
+    );
+    setPendingVoice(null);
+    if (onStartAudioJob) setTimeout(() => onStartAudioJob(sheet.id), 600);
+    onClose();
+  };
+
+  const applyVoice = () => {
+    if (pendingVoice === null) return;
+    regenerateAudio(
+      engine === "system"
+        ? { voice: pendingVoice }
+        : engine === "gemini"
+          ? { geminiVoice: pendingVoice }
+          : { openaiVoice: pendingVoice },
+    );
+  };
 
   const save = () => {
     update((d) => ({ ...d, settings: draft }));
@@ -74,6 +183,48 @@ export default function SettingsPanel({ data, update, onClose }: { data: AppData
         </header>
         <div className="modal-body">
           <SettingsForm value={draft} onChange={setDraft} />
+          {sheet && engine !== "browser" && (
+            <section className="sheet-audio-box">
+              <h3>
+                {tr.pronunciation} · {langName}
+              </h3>
+              <label>
+                {tr.voice}
+                <div className="row">
+                  <select value={shownVoice} onChange={(e) => setPendingVoice(e.target.value)}>
+                    {engine === "system" ? (
+                      <>
+                        <option value="">{tr.autoVoice}</option>
+                        {voices.map((v) => (
+                          <option key={v.name} value={v.name}>
+                            {v.name} · {v.locale}
+                          </option>
+                        ))}
+                      </>
+                    ) : engine === "gemini" ? (
+                      GEMINI_VOICES.map((v) => <option key={v}>{v}</option>)
+                    ) : (
+                      OPENAI_VOICES.map((v) => <option key={v}>{v}</option>)
+                    )}
+                  </select>
+                  <button type="button" className="btn ghost small" disabled={previewing} onClick={() => previewVoice(shownVoice)}>
+                    {previewing ? "…" : tr.preview}
+                  </button>
+                </div>
+                {engine === "system" && voices.length === 0 && <p className="status bad">{tr.noVoice(langName)}</p>}
+              </label>
+              <div className="row sheet-audio-actions">
+                {pendingVoice !== null && pendingVoice !== currentVoice && (
+                  <button type="button" className="btn small apply-voice" onClick={applyVoice}>
+                    {tr.applyVoice}
+                  </button>
+                )}
+                <button type="button" className="btn ghost small" onClick={() => regenerateAudio()}>
+                  {tr.regenAudio}
+                </button>
+              </div>
+            </section>
+          )}
           {data.profile && (
             <section className="profile-box">
               <h3>{tr.profileTitle}</h3>

@@ -1,11 +1,13 @@
-import { useState } from "react";
-import type { AppData } from "../types";
+import { useEffect, useState } from "react";
+import type { AppData, Sheet } from "../types";
 import { allSentences } from "../store";
 import { langByCode, langLabel } from "../languages";
 import { t } from "../i18n";
 import { isTauri } from "../platform";
 import Logo from "./Logo";
 import ProgressPanel from "./ProgressPanel";
+import SwipeIslandCard from "./SwipeIslandCard";
+import ConfirmDialog from "./ConfirmDialog";
 import { GearIcon } from "./ConversationDock";
 
 function shouldShowIosInstall(): boolean {
@@ -54,22 +56,58 @@ export default function Home({
   data,
   onOpen,
   onNew,
+  onDelete,
   onSettings,
-  scoring,
-  rateProgress,
 }: {
   data: AppData;
   onOpen: (id: string) => void;
   onNew: () => void;
+  onDelete: (id: string) => Promise<void> | void;
   onSettings: () => void;
-  scoring: Record<string, boolean>;
-  rateProgress: (id: string) => void;
 }) {
   const [showIosHint, setShowIosHint] = useState(shouldShowIosInstall);
+  const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Sheet | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   const dismissIosHint = () => {
     localStorage.setItem("si-ios-hint-dismissed", "1");
     setShowIosHint(false);
   };
+
+  // Geöffnete Swipe-Karte schließen, wenn außerhalb getippt/geklickt oder Escape gedrückt wird
+  useEffect(() => {
+    if (!openSwipeId || pendingDelete) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      const host = target?.closest("[data-swipe-island]");
+      if (host?.getAttribute("data-swipe-island") === openSwipeId) return;
+      setOpenSwipeId(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenSwipeId(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openSwipeId, pendingDelete]);
+
+  const confirmDelete = async () => {
+    if (!pendingDelete || deleting) return;
+    setDeleting(true);
+    try {
+      await onDelete(pendingDelete.id);
+      setPendingDelete(null);
+      setOpenSwipeId(null);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const tr = t();
 
   return (
     <div className="home">
@@ -104,34 +142,59 @@ export default function Home({
           const counts = [0, 0, 0, 0];
           all.forEach((s) => counts[s.rating]++);
           const pct = (n: number) => (all.length ? (n / all.length) * 100 : 0);
+          const langName = langLabel(sh.langCode, sh.language);
           return (
             <article key={sh.id} className="island-wrap">
-              <button className="island-sheet" onClick={() => onOpen(sh.id)}>
-                <IslandArt seed={sh.langCode} />
-                <span className="endonym">{langByCode(sh.langCode)?.endonym ?? sh.language}</span>
-                <span className="lang-name">{langLabel(sh.langCode, sh.language)}</span>
-                <span className="sheet-meta">
-                  {all.length} {t().sentences}
-                </span>
-                <span className="mini-ampel" title={t().ampelTitle}>
-                  <i className="g" style={{ width: `${pct(counts[3])}%` }} />
-                  <i className="y" style={{ width: `${pct(counts[2])}%` }} />
-                  <i className="r" style={{ width: `${pct(counts[1])}%` }} />
-                </span>
-              </button>
-              <ProgressPanel sheet={sh} coaching={scoring[sh.id]} onCoach={() => rateProgress(sh.id)} />
+              <SwipeIslandCard
+                sheetId={sh.id}
+                langName={langName}
+                isOpen={openSwipeId === sh.id}
+                onSwipeOpen={() => setOpenSwipeId(sh.id)}
+                onSwipeClose={() => setOpenSwipeId((cur) => (cur === sh.id ? null : cur))}
+                onRequestDelete={() => setPendingDelete(sh)}
+              >
+                <button type="button" className="island-sheet" onClick={() => onOpen(sh.id)}>
+                  <IslandArt seed={sh.langCode} />
+                  <span className="endonym">{langByCode(sh.langCode)?.endonym ?? sh.language}</span>
+                  <span className="lang-name">{langName}</span>
+                  <span className="sheet-meta">
+                    {all.length} {tr.sentences}
+                  </span>
+                  <span className="mini-ampel" title={tr.ampelTitle}>
+                    <i className="g" style={{ width: `${pct(counts[3])}%` }} />
+                    <i className="y" style={{ width: `${pct(counts[2])}%` }} />
+                    <i className="r" style={{ width: `${pct(counts[1])}%` }} />
+                  </span>
+                </button>
+              </SwipeIslandCard>
+              <ProgressPanel sheet={sh} />
             </article>
           );
         })}
 
         <article className="island-wrap">
-          <button className="island-sheet new" onClick={onNew}>
+          <button type="button" className="island-sheet new" onClick={onNew}>
             <span className="plus">+</span>
-            <span className="lang-name">{t().newLanguage}</span>
-            <span className="sheet-meta">{t().newLanguageSub}</span>
+            <span className="lang-name">{tr.newLanguage}</span>
+            <span className="sheet-meta">{tr.newLanguageSub}</span>
           </button>
         </article>
       </main>
+
+      {pendingDelete && (
+        <ConfirmDialog
+          title={tr.deleteIslandTitle}
+          message={tr.confirmDelete(langLabel(pendingDelete.langCode, pendingDelete.language), allSentences(pendingDelete).length)}
+          confirmLabel={tr.deleteIsland}
+          danger
+          busy={deleting}
+          onConfirm={confirmDelete}
+          onCancel={() => {
+            setPendingDelete(null);
+            setOpenSwipeId(null);
+          }}
+        />
+      )}
     </div>
   );
 }

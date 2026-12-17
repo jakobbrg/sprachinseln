@@ -10,7 +10,7 @@ import { hasNativeSpeechRecognition, startStreamVoice, type StreamVoiceSession }
 import { ensureSttModel, getSttStatus, onSttStatus, supportsParakeet, type SttStatus } from "../stt";
 import { langLabel } from "../languages";
 import VoiceStage, { type VoiceOrbState } from "./VoiceStage";
-import { ConversationDock, GearIcon, MenuLinesIcon, SendPlaneIcon } from "./ConversationDock";
+import { BackChevronIcon, ConversationDock, GearIcon, SendPlaneIcon } from "./ConversationDock";
 
 const bubbleSize = () => (typeof window !== "undefined" && window.innerWidth <= 700 ? 54 : 64);
 const ZERO_BARS = [0, 0, 0, 0, 0];
@@ -57,9 +57,7 @@ export default function Tutor({
   const busyRef = useRef(false);
   busyRef.current = busy;
   const [error, setError] = useState("");
-  const [audioMuted, setAudioMuted] = useState(false);
   const audioMutedRef = useRef(false);
-  audioMutedRef.current = audioMuted;
   const [micActive, setMicActive] = useState(false);
   const micActiveRef = useRef(false);
   micActiveRef.current = micActive;
@@ -431,31 +429,7 @@ export default function Tutor({
     else startMicLoop();
   };
 
-  const handleSpeakerClick = () => {
-    const nextMuted = !audioMuted;
-    setAudioMuted(nextMuted);
-    if (nextMuted) {
-      stopTtsQueue();
-    } else {
-      const last = [...sheetRef.current.tutor].reverse().find((m) => m.role === "assistant")?.content;
-      if (last) {
-        unlockSpeechAudio();
-        const my = turnTokenRef.current;
-        const plain = last.replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim();
-        ttsQueueRef.current.push(plain);
-        pumpTtsQueue(my);
-      }
-    }
-  };
-
   const L = t();
-  const micDockLabel = micActive
-    ? L.convMicActive
-    : speaking
-      ? L.voiceSpeaking
-      : busy
-        ? L.voiceThinking
-        : L.convMuted;
 
   const panelW = Math.min(450, window.innerWidth - 32);
   const panelH = Math.min(680, window.innerHeight - 96);
@@ -478,13 +452,12 @@ export default function Tutor({
           <header className="conv-head">
             <button
               type="button"
-              className="conv-head-btn"
-              onClick={() => talk && switchMode(mode === "voice" ? "text" : "voice")}
-              disabled={!talk}
-              title={mode === "voice" ? L.textSwitch : L.voiceSwitch}
-              aria-label={mode === "voice" ? L.textSwitch : L.voiceSwitch}
+              className="conv-head-btn back"
+              onClick={closePanel}
+              title={L.back}
+              aria-label={L.back}
             >
-              <MenuLinesIcon />
+              <BackChevronIcon />
             </button>
             <div className="conv-head-title">
               <span>{mode === "voice" ? L.convTitleVoice : L.convTitleText}</span>
@@ -500,19 +473,6 @@ export default function Tutor({
               <GearIcon />
             </button>
           </header>
-
-          {mode === "voice" && (
-            <VoiceStage
-              compact
-              state={orbState}
-              level={audioLevel}
-              bars={audioBars}
-              downloadProgress={stt.progress}
-              error={micErr}
-              onWaveClick={handleMicToggle}
-              onRetry={() => startMicLoop()}
-            />
-          )}
 
           <div className="conv-chat-list" ref={listRef}>
             {sheet.tutor.length === 0 && !streamingReply && !liveDraft && (
@@ -577,7 +537,17 @@ export default function Tutor({
             {error && <div className="conv-error">{error}</div>}
           </div>
 
-          {mode === "text" && (
+          {mode === "voice" ? (
+            <VoiceStage
+              state={orbState}
+              level={audioLevel}
+              bars={audioBars}
+              downloadProgress={stt.progress}
+              error={micErr}
+              onWaveClick={handleMicToggle}
+              onRetry={() => startMicLoop()}
+            />
+          ) : (
             <div className="conv-input-wrap">
               <div className="conv-input-pill">
                 <button
@@ -621,17 +591,10 @@ export default function Tutor({
             settings={s}
             mode={mode}
             canVoice={talk}
-            micActive={micActive}
-            micBusy={busy && !micActive}
-            micLabel={micDockLabel}
-            audioMuted={audioMuted}
             plusTitle={L.convNewTopic}
             onPlus={clearChat}
             onOpenSettings={onOpenSettings}
-            onMicClick={handleMicToggle}
             onModeChange={switchMode}
-            onSpeakerClick={handleSpeakerClick}
-            onClose={closePanel}
           />
         </section>
       )}

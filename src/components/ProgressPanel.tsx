@@ -75,8 +75,6 @@ export default function ProgressPanel({
   sheet: Sheet;
   /** In der Insel ein-/ausklappbar, auf der Startseite kompakt */
   full?: boolean;
-  coaching?: boolean;
-  onCoach?: () => void;
 }) {
   const tr = t();
   const [open, setOpen] = useState(() => {
