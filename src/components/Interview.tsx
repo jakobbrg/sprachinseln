@@ -81,6 +81,7 @@ export default function Interview({
   const [progress, setProgress] = useState({ done: 0, total: 0, label: "" });
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const startedLangRef = useRef(existing?.langCode ?? "");
 
   const lang = langByCode(langCode);
   const language = existing?.language ?? lang?.name ?? "";
@@ -131,10 +132,11 @@ export default function Interview({
   const ttsRunningRef = useRef(false);
 
   useEffect(() => {
+    if (phase !== "chat") return;
     const el = listRef.current;
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [messages, streamingReply, liveDraft, busy]);
+  }, [phase, messages, streamingReply, liveDraft, busy]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -413,9 +415,30 @@ export default function Interview({
   const start = () => {
     unlockSpeechAudio();
     setPhase("chat");
+    setError("");
     if (voiceRef.current && needsParakeet) {
       ensureSttModel(true).catch(() => {});
     }
+
+    const currentMessages = messagesRef.current;
+    const currentAnswers = currentMessages.filter((m) => m.role === "user").length;
+    const resetForNewLang = !existing && currentMessages.length > 0 && currentAnswers === 0 && startedLangRef.current !== langCode;
+
+    if (currentMessages.length > 0 && !resetForNewLang) {
+      // Bestehenden Interview-Stand fortsetzen (auch wenn Level, Satzmenge oder Sprache angepasst wurden)
+      const last = currentMessages[currentMessages.length - 1];
+      if (last?.role === "user") {
+        ask(currentMessages);
+      }
+      if (voiceRef.current) {
+        startMicLoop();
+      }
+      return;
+    }
+
+    startedLangRef.current = langCode;
+    setFinished(false);
+    finishedRef.current = false;
     if (existing) {
       // Folge-Abschnitt: sofortige, natürliche Frage ohne Wartezeit!
       const opener = followupOpener(langLabel(existing.langCode, existing.language), s.nativeCode);
@@ -427,6 +450,7 @@ export default function Interview({
         startMicLoop();
       }
     } else {
+      setMessages([]);
       ask([]);
       if (voiceRef.current) {
         startMicLoop();
@@ -462,6 +486,8 @@ export default function Interview({
   };
 
   const answers = messages.filter((m) => m.role === "user").length;
+  const langChangedBeforeAnswer = !existing && messages.length > 0 && answers === 0 && startedLangRef.current !== langCode;
+  const hasCachedInterview = messages.length > 0 && !langChangedBeforeAnswer;
   // Bereits ab 1 echten Antwort darf man Sätze erstellen (kein Zwang zu 3+ Runden!)
   const canCreate = !busy && answers >= 1;
 
@@ -631,6 +657,17 @@ export default function Interview({
               ? "loading"
               : "idle";
 
+  const backToSetup = () => {
+    if (mergePrefixRef.current) {
+      const restored = mergePrefixRef.current;
+      mergePrefixRef.current = "";
+      setMessages((prev) => [...prev, { role: "user", content: restored }]);
+    }
+    stopAllVoice();
+    setError("");
+    setPhase("setup");
+  };
+
   const closeAll = () => {
     stopAllVoice();
     onClose();
@@ -646,7 +683,7 @@ export default function Interview({
             <button
               type="button"
               className="conv-head-btn back"
-              onClick={closeAll}
+              onClick={backToSetup}
               title={L.back}
               aria-label={L.back}
             >
@@ -859,7 +896,7 @@ export default function Interview({
             </div>
             <footer className="modal-foot inline">
               <button className="btn big" disabled={!existing && !langCode} onClick={start}>
-                {L.startInterview}
+                {hasCachedInterview ? L.continueInterview : L.startInterview}
               </button>
             </footer>
           </div>
